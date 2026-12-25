@@ -25,11 +25,23 @@ export function CapabilityDirectory({ compact, ...props }: Props & { compact: bo
   </>;
 }
 
-function DirectoryDialog({ botId, start, close }: Props & { close: () => void }) {
+export function Collaborators({ botId, company }: { botId: string; company: boolean }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <button className="ui-button mb-3 w-full" onClick={() => setOpen(true)} aria-haspopup="dialog">
+      <Star size={15} />{t("discover.collaborators")}
+    </button>
+    {open && <DirectoryDialog botId={botId} company={company} close={() => setOpen(false)} />}
+  </>;
+}
+
+function DirectoryDialog({ botId, start, company, close }: Partial<Props> & { botId: string; company?: boolean; close: () => void }) {
+  const searchLabel = t(start ? "discover.search" : "discover.collaboratorSearch");
+  const title = t(start ? "discover.title" : "discover.collaborators");
   const dialog = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   useModalDialog(dialog, close);
-  const [kind, setKind] = useState<(typeof tabs)[number]>("all");
+  const [kind, setKind] = useState<(typeof tabs)[number]>(start ? "all" : "company");
   const [query, setQuery] = useState("");
   const [owner, setOwner] = useState<DirectoryEntry["owner"]>();
   const [offset, setOffset] = useState(0);
@@ -38,7 +50,7 @@ function DirectoryDialog({ botId, start, close }: Props & { close: () => void })
   const [offline, setOffline] = useState(false);
   const [retry, setRetry] = useState(0);
   const [pinning, setPinning] = useState(false);
-  const path = "/api/bots/" + botId + "/directory";
+  const path = "/api/bots/" + botId + (company ? "/company-service/collaborators" : "/directory");
   const pin = async (entry: DirectoryEntry) => {
     setPinning(true);
     try {
@@ -70,6 +82,7 @@ function DirectoryDialog({ botId, start, close }: Props & { close: () => void })
   }, [path, kind, owner, query, offset, retry]);
 
   const choose = (entry: DirectoryEntry) => {
+    if (!start) return void pin(entry);
     if (entry.kind === "person") {
       previous.current = { query, offset };
       setOwner(entry.owner);
@@ -84,12 +97,12 @@ function DirectoryDialog({ botId, start, close }: Props & { close: () => void })
 
   return createPortal(<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3" data-thread-overlay
     onMouseDown={e => { if (e.currentTarget === e.target) close(); }}>
-    <div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("discover.title")}
+    <div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}
       className="ui-modal flex h-[min(640px,90dvh)] w-full max-w-[620px] flex-col overflow-hidden border border-hairline bg-panel text-ink shadow-2xl">
       <div className="flex shrink-0 items-center gap-3 px-5 pb-3 pt-4">
         {owner ? <button className="ui-icon-button" onClick={() => { setOwner(undefined); setQuery(previous.current.query); setOffset(previous.current.offset); }} aria-label={t("discover.back")}><ArrowLeft size={18} /></button> : <Compass size={20} />}
         <div className="min-w-0 grow">
-          <h2 className="truncate text-base font-semibold">{owner ? t("discover.owned", { name: owner.name }) : t("discover.title")}</h2>
+          <h2 className="truncate text-base font-semibold">{owner ? t("discover.owned", { name: owner.name }) : title}</h2>
           {owner && <p className="truncate text-xs text-ink-secondary">{[owner.department, owner.email].filter(Boolean).join(" · ")}</p>}
         </div>
         <button aria-label={t("common.close")} onClick={close} className="ui-icon-button"><X size={18} /></button>
@@ -97,11 +110,11 @@ function DirectoryDialog({ botId, start, close }: Props & { close: () => void })
       <label className="mx-5 flex shrink-0 items-center gap-2 rounded-xl border border-hairline bg-card px-3 py-2.5 text-ink-secondary focus-within:border-focus">
         <Search size={16} />
         <input ref={input} type="search" maxLength={200} value={query} className="min-w-0 grow bg-transparent text-sm text-ink outline-none"
-          placeholder={t(owner ? "discover.filter" : "discover.search")} aria-label={t("discover.search")}
+          placeholder={owner ? t("discover.filter") : searchLabel} aria-label={searchLabel}
           onChange={event => { setQuery(event.target.value); setOffset(0); }} />
       </label>
       {!owner && <div className="flex shrink-0 flex-wrap gap-1 px-4 pt-3">
-        {tabs.map(tab => <button key={tab} aria-pressed={kind === tab} onClick={() => { setKind(tab); setOffset(0); }}
+        {tabs.filter(tab => start || tab === "company" || tab === "favorites").map(tab => <button key={tab} aria-pressed={kind === tab} onClick={() => { setKind(tab); setOffset(0); }}
           className="rounded-lg px-2.5 py-1.5 text-[13px] text-ink-secondary hover:bg-control aria-pressed:bg-control aria-pressed:font-medium aria-pressed:text-ink">{t(`discover.${tab}`)}</button>)}
       </div>}
       <div className="mt-3 min-h-0 grow overflow-y-auto border-t border-hairline px-3 py-2" aria-busy={!page && !offline}>
@@ -113,9 +126,9 @@ function DirectoryDialog({ botId, start, close }: Props & { close: () => void })
           const Icon = icons[entry.kind];
           const person = entry.kind === "person";
           const label = entry.owner ? (person ? [entry.owner.department, entry.owner.email].filter(Boolean).join(" · ") : entry.owner.name) : t("discover.company");
-          const pinLabel = t(entry.saved ? "discover.unpin" : "discover.pin", { name: entry.name });
+          const pinLabel = t(start ? entry.saved ? "discover.unpin" : "discover.pin" : entry.saved ? "discover.unlink" : "discover.link", { name: entry.name });
           return <div key={index} className="flex items-center gap-1">
-            <button onClick={() => choose(entry)} disabled={!person && entry.online === false}
+            <button onClick={() => choose(entry)} disabled={start ? !person && entry.online === false : pinning}
               className="group flex min-w-0 grow disabled:opacity-60 items-center gap-3 rounded-xl px-3 py-3 text-start hover:bg-control focus-visible:bg-control">
               <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-hairline bg-card text-ink-secondary"><Icon size={19} /></span>
               <span className="min-w-0 grow">
@@ -127,7 +140,7 @@ function DirectoryDialog({ botId, start, close }: Props & { close: () => void })
                 </span>
                 <span className="mt-0.5 block break-words text-[13px] text-ink-secondary">{person ? t("discover.view") : entry.capabilities.join(" · ")}</span>
               </span>
-              {person ? <ChevronRight className="shrink-0 text-ink-tertiary" size={16} /> : <ArrowUpRight className="shrink-0 text-ink-tertiary group-hover:text-ink" size={16} />}
+              {person ? <ChevronRight className="shrink-0 text-ink-tertiary" size={16} /> : start && <ArrowUpRight className="shrink-0 text-ink-tertiary group-hover:text-ink" size={16} />}
             </button>
             {entry.kind === "company" && <button title={pinLabel} aria-label={pinLabel} aria-pressed={entry.saved} disabled={pinning}
               className="ui-icon-button me-1 shrink-0 text-ink-secondary aria-pressed:text-ink" onClick={() => void pin(entry)}>
@@ -137,7 +150,7 @@ function DirectoryDialog({ botId, start, close }: Props & { close: () => void })
         })}
       </div>
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-hairline px-5 py-3 text-xs text-ink-secondary">
-        <span>{t(kind === "favorites" ? "discover.savedHelp" : page?.semantic ? "discover.local" : "discover.hint")}</span>
+        <span>{t(!start ? "discover.collaboratorHelp" : kind === "favorites" ? "discover.savedHelp" : page?.semantic ? "discover.local" : "discover.hint")}</span>
         {page && page.total > pageSize && <div className="flex shrink-0 items-center gap-2">
           <button disabled={!offset} className="ui-button ui-button-sm" onClick={() => setOffset(offset - pageSize)}>{t("discover.prev")}</button>
           {1 + offset / pageSize} / {Math.ceil(page.total / pageSize)}

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Store } from "../server/store.ts";
@@ -11,6 +11,17 @@ const file = join(dir, "config.json");
 const cfg = JSON.parse(readFileSync(file, "utf8"));
 const engine = cfg.instances.dshNewApi;
 if (engine?.driver !== "customAcp") throw new Error("Configure the dshNewApi instance before provisioning.");
+const patch = join(dir, "dsh-services.yml");
+const disabled = ["todo", "goal", "plugin-manager", "bash", "pwsh", "fs", "fs-search", "jobs", "agent-team", "subagent-control", "subagent", "subagent-fork", "workflow", "web", "skill", "working-directory"];
+const textProfile = [
+  ...disabled.map(name => "- id: tool-" + name + "\n  disabled: true"),
+  "- id: mcp-resources\n  disabled: true",
+  "- id: system-prompt\n  config:\n    personaPrefix: You are a text-only reasoning engine. Return only the requested text. The caller handles all actions.",
+].join("\n") + "\n";
+if (process.argv.includes("--refresh-profile")) {
+  writeFileAtomic(patch, textProfile, { mode: 0o600 });
+  process.exit(0);
+}
 const modelSelection = { instanceId: "dshNewApi", model: "agent-default" };
 const store = new Store(() => modelSelection, undefined, () => "customAcp", "zh");
 const finance = {
@@ -43,9 +54,7 @@ const create = (name: string, description: string, soul: string) => store.create
   name, description, soul, modelSelection, ...(role === "company" && { visibility: "everyone" as const }),
 }, { seedMessages: false });
 
-const patch = join(dir, "dsh-services.yml");
-const disabled = ["plugin-manager", "bash", "pwsh", "fs", "fs-search", "jobs", "agent-team", "subagent-control", "subagent", "subagent-fork", "workflow", "web", "skill", "working-directory"];
-writeFileSync(patch, disabled.map(name => "- id: tool-" + name + "\n  disabled: true\n").join(""), { mode: 0o600 });
+writeFileAtomic(patch, textProfile, { mode: 0o600 });
 if (role === "company") {
   const desk = create("企业服务台", "企业公共 Agent 使用说明", "指导同事从个人工作区联系翻译、天气、机票、财务 Agent。介绍服务范围，提醒同事在个人工作区提交请求。");
   store.patchBot(desk.id, { defaultBot: {}, welcomed: true, mcpServers: [] });

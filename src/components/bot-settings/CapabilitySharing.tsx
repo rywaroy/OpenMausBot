@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowLeft, BookOpen, ChevronRight, Plug, RefreshCw } from "lucide-react";
 import type { CompanyService as Service, CompanySource, CapabilitySource, Publication, SharingCatalog, ToolRef } from "../../../shared/capability-sharing";
 import { useStoreSelector } from "@/state/store-select";
+import { Collaborators } from "../CapabilityDirectory";
 import { api } from "@/state/api";
 import { t } from "@/lib/i18n";
 
@@ -11,7 +12,11 @@ const same = (a: ToolRef, b: ToolRef) => a.server === b.server && a.tool === b.t
 
 export function CapabilitySharing({ botId }: { botId: string }) {
   const personal = useStoreSelector(s => s.config?.companyDirectory);
-  return personal ? <PersonalSharing botId={botId} /> : <CompanyService botId={botId} />;
+  const sharing = useStoreSelector(s => s.config?.capabilitySharing);
+  return <>
+    <Collaborators botId={botId} company={!personal} />
+    {personal ? sharing && <PersonalSharing botId={botId} /> : <CompanyService botId={botId} />}
+  </>;
 }
 
 function PersonalSharing({ botId }: { botId: string }) {

@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { directoryEntry, type DirectoryEntry } from "../shared/company-directory.ts";
+import { directoryEntry, type DirectoryEntry, type DirectoryQuery } from "../shared/company-directory.ts";
+import { searchLocal } from "./company-directory.ts";
 import { dimension, embed, embeddingVersion } from "./directory-embedding.ts";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -13,29 +14,43 @@ const packedRow = z.object({
 const manifest = z.object({ version: z.string(), model: z.string(), keys: z.array(z.string()).optional() });
 export const batchQuery = z.object({ keys: z.array(z.string().length(64)).max(256) });
 
+export const collaboratorChange = z.object({ target: z.string().startsWith("remote-company-"), saved: z.boolean() });
+
+function collaborators(db: DatabaseSync) {
+  db.exec("CREATE TABLE IF NOT EXISTS collaborators (owner TEXT, target TEXT, PRIMARY KEY(owner, target))");
+  const list = db.prepare("SELECT target FROM collaborators WHERE owner=?");
+  return {
+    savedFor(owner: string) {
+      return new Set(list.all(owner).map(row => row.target as string));
+    },
+    change(owner: string, target: string, saved: boolean) {
+      db.prepare(saved ? "INSERT OR IGNORE INTO collaborators VALUES (?,?)" :
+        "DELETE FROM collaborators WHERE owner=? AND target=?").run(owner, target);
+    },
+  };
+}
+
 export function companyIndex(dir: string) {
-  let db: DatabaseSync | undefined;
+  const db = new DatabaseSync(join(dir, "company-vectors.sqlite"));
+  db.exec("CREATE TABLE IF NOT EXISTS vectors (key TEXT PRIMARY KEY, data TEXT NOT NULL)");
+  const contacts = collaborators(db);
   const pending = new Map<string, Promise<string>>();
   async function vector(text: string) {
     const key = hash([embeddingVersion, text]);
-    if (!db) {
-      db = new DatabaseSync(join(dir, "company-vectors.sqlite"));
-      db.exec("CREATE TABLE IF NOT EXISTS vectors (key TEXT PRIMARY KEY, data TEXT NOT NULL)");
-    }
     const cached = db.prepare("SELECT data FROM vectors WHERE key=?").get(key);
     if (cached) return cached.data as string;
     const job = pending.get(key);
     if (job) return job;
     const work = embed(text).then(v => {
       const data = Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString("base64");
-      db!.prepare("INSERT INTO vectors VALUES (?,?)").run(key, data);
+      db.prepare("INSERT INTO vectors VALUES (?,?)").run(key, data);
       return data;
     }).finally(() => pending.delete(key));
     pending.set(key, work);
     return work;
   }
 
-  return async (entries: DirectoryEntry[], previous: string, requested?: string[]) => {
+  async function sync(entries: DirectoryEntry[], previous: string, requested?: string[]) {
     const rows = new Map(entries.map(entry => [hash([embeddingVersion, entry]), entry]));
     const keys = [...rows.keys()];
     const version = hash(keys);
@@ -51,7 +66,28 @@ export function companyIndex(dir: string) {
       batch.push({ key, entry, vectors });
     }
     return batch;
-  };
+  }
+
+  const encoded = new Map<string, Float32Array>();
+  async function search(entries: DirectoryEntry[], owner: string, input: DirectoryQuery) {
+    const rows = new Map<string, { entry: DirectoryEntry; vectors: Float32Array }>();
+    const semantic = embeddingVersion !== "lexical";
+    for (const entry of entries) {
+      const key = hash([entry.name, entry.capabilities]);
+      let vectors = encoded.get(key);
+      if (!vectors && semantic && input.query) {
+        vectors = new Float32Array(entry.capabilities.length * dimension);
+        for (const [i, ability] of entry.capabilities.entries()) {
+          const data = Buffer.from(await vector(entry.name + " " + ability), "base64");
+          vectors.set(new Float32Array(data.buffer, data.byteOffset, dimension), i * dimension);
+        }
+        encoded.set(key, vectors);
+      }
+      rows.set(entry.target!, { entry, vectors: vectors ?? new Float32Array() });
+    }
+    return searchLocal({ rows, semantic, saved: contacts.savedFor(owner) }, input);
+  }
+  return { sync, search, ...contacts };
 }
 
 export function localIndex(dir: string | undefined, link: { origin: string; cookie: string }, fetchIndex: (version: string, keys?: string[]) => Promise<unknown>) {
@@ -60,6 +96,7 @@ export function localIndex(dir: string | undefined, link: { origin: string; cook
     CREATE TABLE IF NOT EXISTS entries (key TEXT PRIMARY KEY, metadata TEXT NOT NULL, vectors BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS saved (target TEXT PRIMARY KEY);
   `);
+  const contacts = collaborators(db);
   const saved = new Set(db.prepare("SELECT target FROM saved").all().map(row => row.target as string));
   const rows = new Map<string, { entry: DirectoryEntry; vectors: Float32Array }>();
   for (const row of db.prepare("SELECT * FROM entries").all()) {
@@ -104,7 +141,9 @@ export function localIndex(dir: string | undefined, link: { origin: string; cook
     get ready() { return !!version; },
     get semantic() { return model !== "lexical" && model === embeddingVersion; },
     rows, saved,
-    pin(target: string, value: boolean) {
+    savedFor: (owner: string) => owner ? contacts.savedFor(owner) : saved,
+    pin(target: string, value: boolean, owner = "") {
+      if (owner) return contacts.change(owner, target, value);
       if (value) {
         db.prepare("INSERT OR IGNORE INTO saved VALUES (?)").run(target);
         saved.add(target);

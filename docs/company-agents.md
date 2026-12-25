@@ -14,7 +14,18 @@ saved company agents alongside local teammates, both in its instructions and
 in `list_bots`. It can delegate directly with `coordinate_bots` using the
 saved ID. For an unknown provider or another person's data it calls
 `search_directory`. The tool returns up to six matches per call.
-The dialog shows twenty per page. For another employee’s
+The dialog shows twenty per page.
+
+In an agent’s settings, open capability sharing and **常用协作者** to star
+company services for that agent. The Personal Agent shares its selection
+with the sidebar’s Discover dialog. Other local agents and published
+company services each have an independent selection. Saved services appear
+with their current capabilities and can be addressed directly. An agent
+can also look up an unfamiliar service by its capabilities. Local agents
+can do this during private tasks started by the owner, including delegated
+work. Only the Personal Agent can request a colleague’s private data.
+
+For another employee’s
 data the caller uses `use_capability` with the exact returned target. A
 specialist target limits selection to that agent on the provider’s device.
 The target checks the authenticated reader, chooses an authorized private
@@ -261,10 +272,23 @@ which documents this MCP can read.
 The server runs a separate request with the published bot's instructions,
 model and selected SKILL.md files. Its model chooses operations and arguments
 from the published schemas and can use results in subsequent steps. The host
-handles stdio or remote MCP calls. The model can also ask a published service
-visible to the original employee for a missing piece of information. A helper
-can use read-only tools and cannot delegate again. Each agent has up to eight
-model decisions within the request's shared two-minute deadline.
+handles stdio or remote MCP calls. At each step the model may answer,
+invoke an operation, search for a missing capability or ask another service
+to resolve a dependency. Company-side searches use the same keyword and
+embedding ranking as the employee workspace, with up to six matches.
+Only active published services visible to the original employee can take
+part. Helpers can use read-only operations and consult other services.
+The server checks publication and access again during execution.
+
+The company service handling the initial request counts as level one.
+A task can enter five company levels and run ten company requests in
+a shared two-minute window. Each service gets up to eight model decisions.
+The host excludes ancestors from discovery and rejects cycles and repeat
+requests to the same provider with the same normalized question. At the
+limit the model is asked to report the evidence it has and unresolved gaps.
+The company endpoint returns a `trace` of executed services and directory
+matches with their depth alongside `reply`. The trace omits questions,
+MCP arguments and document contents.
 
 Existing file-based services can use a fixed read-only lookup. Example
 `company-services.json` with placeholder IDs:
@@ -294,7 +318,11 @@ For a custom ACP or DeepSeek Agent service, set `"textOnlyAcp": true` on the
 service entry. Use a dedicated CLI profile with built-in tools disabled.
 The flag enables one-shot requests, and the CLI controls its own local access.
 The DSH company provisioning command writes a tool restriction patch for that
-instance. Check the patch against the installed CLI before sharing a service.
+instance. To refresh just the generated `dsh-services.yml` on an existing
+stopped workspace, back up local edits first, then run
+`OMB_DATA_DIR=/path/to/workspace node scripts/company-workspace.ts company --refresh-profile`
+(use `personal` for a personal workspace). Check the patch against the
+installed CLI before sharing a service.
 
 For `lookup`, enable the named HTTP or SSE MCP server on the published bot
 and allow that tool in the bot's tool scope. The tool must advertise

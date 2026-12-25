@@ -26,3 +26,12 @@ export const directoryPage = z.object({ entries: z.array(directoryEntry), total:
 export type DirectoryEntry = z.infer<typeof directoryEntry>;
 export type DirectoryPage = z.infer<typeof directoryPage>;
 export type DirectoryQuery = z.infer<typeof directoryQuery>;
+
+const companyEvent = z.object({
+  agent: z.string(),
+  depth: z.number().int().positive(),
+  event: z.enum(["execute", "semantic", "keyword"]),
+  matches: z.array(z.string()).optional(),
+});
+export type CompanyEvent = z.infer<typeof companyEvent>;
+export const companyResult = z.object({ reply: z.string().min(1), trace: z.array(companyEvent).optional() });

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { localIndex } from "./directory-sync.ts";
 import { searchLocal } from "./company-directory.ts";
-import type { DirectoryQuery } from "../shared/company-directory.ts";
+import { companyResult, type DirectoryQuery } from "../shared/company-directory.ts";
 import type { Appointment } from "../shared/personal-plans.ts";
 import type { Mailbox, PeerAction } from "./peer-exchange.ts";
 import { z } from "zod";
@@ -16,7 +16,6 @@ const credentials = z.object({ origin: companyOrigin, people: z.literal(true).op
 const directory = z.object({ agents: z.array(z.object({
   id: z.string().regex(/^[\w-]{1,128}$/), name: z.string(), capabilities: z.array(z.string()),
 })) });
-const answer = z.object({ reply: z.string().min(1) });
 
 export interface CompanyPeer {
   company: true;
@@ -46,9 +45,10 @@ export function connectCompany(config: unknown, dataDir?: string) {
   }
   const index = localIndex(dataDir, { origin, cookie }, (version, keys) =>
     request(AbortSignal.timeout(30000), keys && { keys }, "agents?index=" + version));
-  function savedAgents() {
+  function savedAgents(owner = "") {
+    const saved = index.savedFor(owner);
     return [...index.rows.values()].flatMap(({ entry }) =>
-      entry.kind === "company" && entry.target && index.saved.has(entry.target)
+      entry.kind === "company" && entry.target && saved.has(entry.target)
         ? [{ id: entry.target, name: entry.name, description: entry.capabilities.join(" · "), online: entry.online, company: true }]
         : []);
   }
@@ -59,25 +59,19 @@ export function connectCompany(config: unknown, dataDir?: string) {
     people: people ? async () => await request(AbortSignal.timeout(8000), undefined, "people") as { items: { booked?: Appointment }[] } : undefined,
     savedAgents,
     get(id: string): CompanyPeer | undefined {
-      const saved = savedAgents().find(agent => agent.id === "remote-" + id);
-      return saved ? { company: true, id, botId: id.slice("company-".length), name: saved.name } : peers.get(id);
+      const service = [...index.rows.values()].find(({ entry }) => entry.kind === "company" && entry.target === "remote-" + id)?.entry;
+      return service ? { company: true, id, botId: id.slice("company-".length), name: service.name } : peers.get(id);
     },
     sync: index.refresh,
-    async pin(target: string, saved: boolean) {
+    async pin(target: string, saved: boolean, owner = "") {
       if (!index.ready) await index.refresh();
       if (![...index.rows.values()].some(({ entry }) => entry.kind === "company" && entry.target === target)) return false;
-      index.pin(target, saved);
+      index.pin(target, saved, owner);
       return true;
     },
-    async search(input: DirectoryQuery, refresh = false) {
+    async search(input: DirectoryQuery, refresh = false, owner = "") {
       if (!index.ready || refresh) await index.refresh();
-      const page = await searchLocal(index, input);
-      for (const row of page.entries) {
-        if (row.kind !== "company" || !row.target) continue;
-        const id = row.target.slice("remote-".length);
-        peers.set(id, { company: true, id, botId: id.slice("company-".length), name: row.name });
-      }
-      return page;
+      return searchLocal({ rows: index.rows, semantic: index.semantic, saved: index.savedFor(owner) }, input);
     },
     async list() {
       const [raw, contacts] = await Promise.all([request(AbortSignal.timeout(5000)), people ? members() : undefined]);
@@ -96,9 +90,9 @@ export function connectCompany(config: unknown, dataDir?: string) {
       });
       return [...services, ...colleagues];
     },
-    async query(peer: CompanyPeer, message: string, signal: AbortSignal) {
-      const data = await request(AbortSignal.any([signal, AbortSignal.timeout(125_000)]), { botId: peer.botId, message });
-      return answer.parse(data).reply;
+    async query(peer: CompanyPeer, message: string, signal: AbortSignal, taskId?: string) {
+      const data = await request(AbortSignal.any([signal, AbortSignal.timeout(125_000)]), { botId: peer.botId, message, taskId });
+      return companyResult.parse(data);
     },
   };
 }

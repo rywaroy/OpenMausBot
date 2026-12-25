@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { DirectoryEntry } from "../shared/company-directory.ts";
 import { capabilityCatalog, fingerprint, withTools, type CatalogHost } from "./capability-sharing.ts";
 import { redactSecretsInText } from "./redact.ts";
 import type { BotRecord } from "./store.ts";
@@ -20,6 +21,22 @@ const action = z.discriminatedUnion("action", [
   z.object({ action: z.literal("find"), query: z.string().trim().min(1).max(200) }),
 ]);
 
+// DSH ACP may repeat a decision in a second fenced paragraph. Execute only the first complete object.
+function decision(text: string): z.infer<typeof action> {
+  text = text.replace(/^`{3}(?:json)?\s*(?=\{\s*"action")/i, "");
+  if (!/^\{\s*"action"\s*:/.test(text)) return { action: "answer", answer: text };
+  let depth = 0;
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted && c === "\\") i++;
+    else if (c === '"') quoted = !quoted;
+    else if (!quoted && c === "{") depth++;
+    else if (!quoted && c === "}" && --depth === 0) return action.parse(JSON.parse(text.slice(0, i + 1)));
+  }
+  throw new Error("Incomplete company decision.");
+}
+
 export function companyExecution(host: CatalogHost) {
   const catalog = capabilityCatalog(host);
   async function scan(bot: BotRecord, suggest: boolean, refresh = false) {
@@ -39,7 +56,11 @@ export function companyExecution(host: CatalogHost) {
   }
 
   async function run(bot: BotRecord, writer: SideJobText, message: string, evidence: string, bindings: Binding[], signal: AbortSignal, active: () => boolean,
-    help?: { find(query: string): { id: string; name: string; capabilities: string[] }[]; ask(id: string, question: string): Promise<string> }) {
+    help: {
+      direct: boolean; canAsk: boolean; known: DirectoryEntry[];
+      find(query: string): Promise<DirectoryEntry[]>;
+      ask(id: string, question: string): Promise<string>;
+    }) {
     const skills: string[] = [];
     const tools: (Extract<Binding["source"], { kind: "mcp" }> & { revision: string })[] = [];
     for (const { source, revision } of bindings) {
@@ -47,10 +68,11 @@ export function companyExecution(host: CatalogHost) {
         const text = host.readSkill(bot, source.name);
         if (!text || !catalog.enabled(bot).some(s => s.name === source.name && s.sha256 === revision)) throw new Error("Published Skill changed.");
         skills.push(redactSecretsInText(text, bot.id));
-      } else if (source.readOnly || help) tools.push({ ...source, revision });
+      } else if (source.readOnly || help.direct) tools.push({ ...source, revision });
     }
     // DSH ACP can turn a literal MCP tool name in a Skill into a native call. The host owns the published tool session.
     const instructions = (text: string) => tools.reduce((s, ref, index) => s.replaceAll(ref.tool, "operation #" + index), text);
+    const candidates = (entries: DirectoryEntry[]) => entries.map(e => ({ id: e.target, name: e.name, capabilities: e.capabilities }));
     const history: object[] = [];
     const writes = new Set<string>();
     const prompt = [
@@ -60,17 +82,19 @@ export function companyExecution(host: CatalogHost) {
       ...skills.map(instructions),
       "Current time: " + new Date().toString(),
       tools.length && 'To request data from the host, output one JSON object: {"action":"tool","index":0,"args":{}}. Supply arguments matching inputSchema. Use prior results to determine the next call. Only perform writes explicitly requested by the caller. Never repeat a write.',
-      help && 'If you lack a capability, ask a relevant colleague using {"action":"ask","id":"exact id","question":"standalone subtask"}. Share only necessary information. To find more colleagues use {"action":"find","query":"short keyword"}.',
+      help.canAsk
+        ? 'You own the requested outcome, including when another agent asked you. If your evidence is only an intermediate result, follow through to the outcome. Delegate the remaining goal to the provider that can use the identifiers you have. Preserve the final goal in the question, including any details beyond that provider’s own records. The provider can resolve its own dependencies. When evidence or a capability is missing, use a suitable known agent directly or discover providers BEFORE giving up. Output {"action":"find","query":"natural-language description of the missing capability in the request language"}. Then choose a relevant returned agent with {"action":"ask","id":"exact id","question":"self-contained subtask including relevant evidence, identifiers and the desired outcome"}. Pass only necessary facts. Never invent IDs. After a partial result, pursue unresolved parts.'
+        : "The collaboration budget is exhausted. Use your own operations and report findings and unresolved parts.",
       'Return exactly ONE JSON object as plain text. When finished output {"action":"answer","answer":"..."} including any missing information. No function calls or markdown fences.',
-      JSON.stringify({ message, evidence: redactSecretsInText(evidence, bot.id), agents: help?.find(""),
+      JSON.stringify({ message, evidence: redactSecretsInText(evidence, bot.id), agents: candidates(help.known),
         operations: tools.map(({ description, inputSchema, readOnly }, index) => ({ index, description: instructions(description), inputSchema, readOnly })) }),
     ].filter(Boolean).join("\n");
     for (let step = 0; step < 8; step++) {
       signal.throwIfAborted();
-      const reply = (await writer.generateText(prompt + "\nResults: " + JSON.stringify(history), { signal, timeoutMs: 120000, finalTextOnly: true })).trim();
-      const raw = reply.replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, "");
-      if (!/^\{\s*"action"\s*:/.test(raw)) return redactSecretsInText(reply, bot.id);
-      const next = action.parse(JSON.parse(raw));
+      const results = "\nResults: " + JSON.stringify(history);
+      const final = step === 7 ? "\nFinal step. Answer now with the evidence available and any unresolved parts." : "";
+      const reply = (await writer.generateText(prompt + results + final, { signal, timeoutMs: 120000, finalTextOnly: true })).trim();
+      const next = decision(reply);
       if (next.action === "answer") return redactSecretsInText(next.answer, bot.id);
       signal.throwIfAborted();
       let output: string;
@@ -93,8 +117,8 @@ export function companyExecution(host: CatalogHost) {
           return result.structuredContent ? JSON.stringify(result.structuredContent) : result.content.map(item => item.text).join("\n");
         });
       } else {
-        if (!help) throw new Error("Nested delegation denied.");
-        output = next.action === "find" ? JSON.stringify(help.find(next.query)) : await help.ask(next.id, redactSecretsInText(next.question, bot.id));
+        if (!help.canAsk) return "Collaboration budget exhausted. No further delegation was made.";
+        output = next.action === "find" ? JSON.stringify(candidates(await help.find(next.query))) : await help.ask(next.id, redactSecretsInText(next.question, bot.id));
       }
       history.push({ ...next, output: redactSecretsInText(output.slice(0, 24000), bot.id) });
     }

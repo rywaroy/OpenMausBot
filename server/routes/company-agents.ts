@@ -7,11 +7,13 @@ import { withTools, type CatalogHost } from "../capability-sharing.ts";
 import { binding, companyExecution } from "../company-execution.ts";
 import type { BotRecord } from "../store.ts";
 import type { SideJobs } from "../side-jobs.ts";
-import { batchQuery, companyIndex } from "../directory-sync.ts";
+import { batchQuery, companyIndex, collaboratorChange } from "../directory-sync.ts";
 import { searchDirectory } from "../company-directory.ts";
-import { directoryQuery, type DirectoryEntry } from "../../shared/company-directory.ts";
+import { directoryQuery, type CompanyEvent, type DirectoryEntry } from "../../shared/company-directory.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 
+const maxDepth = 5;
+const maxRequests = 10;
 const capabilities = z.array(z.string().trim().min(1).max(100)).min(1).max(12);
 const services = z.array(z.object({
   botId: z.string().regex(/^[\w-]{1,128}$/),
@@ -27,7 +29,7 @@ class ServiceError extends Error {
   readonly status: number;
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
-const query = z.object({ botId: z.string(), message: z.string().trim().min(1).max(20_000) }).strict();
+const query = z.object({ taskId: z.string().min(1).max(180).optional(), botId: z.string(), message: z.string().trim().min(1).max(20_000) }).strict();
 
 export function companyAgentRoutes(deps: CatalogHost & {
   dataDir: string;
@@ -38,16 +40,35 @@ export function companyAgentRoutes(deps: CatalogHost & {
   available(bot: BotRecord): boolean;
   jobs: SideJobs;
 }): RouteHandler {
-  const index = companyIndex(deps.dataDir);
+  let directory: ReturnType<typeof companyIndex>;
+  const index = () => directory ??= companyIndex(deps.dataDir);
   const execution = companyExecution(deps);
+  const tasks = new Map<string, { deadline: AbortSignal; requests: Set<string> }>();
   const file = join(deps.dataDir, "company-services.json");
   const published = () => existsSync(file) ? services.parse(JSON.parse(readFileSync(file, "utf8"))) : [];
   return async ({ method, path, url, res, auth, json, readBody, req }) => {
-    const settings = /^\/api\/bots\/([\w-]+)\/company-service$/.exec(path);
+    const settings = /^\/api\/bots\/([\w-]+)\/company-service(\/collaborators)?$/.exec(path);
     if (settings && deps.publishing()) {
       if (!auth.scopes.includes("admin") || (auth.kind !== "loopback" && auth.kind !== "session")) return json(res, 403, { error: "Owner access required." });
       const bot = deps.bot(settings[1]!);
       if (!bot || bot.hidden || bot.home || bot.defaultBot) return json(res, 404, { error: "Agent unavailable." });
+      if (settings[2]) {
+        const entries = published().flatMap((service): DirectoryEntry[] => {
+          const other = deps.bot(service.botId);
+          if (!other || other.id === bot.id || other.hidden || other.home || other.defaultBot || service.enabled === false) return [];
+          return [{ kind: "company", name: other.name, capabilities: service.capabilities, target: "remote-company-" + other.id, online: deps.available(other) }];
+        });
+        if (method === "GET") {
+          const input = directoryQuery.safeParse(Object.fromEntries(url.searchParams));
+          if (!input.success) return json(res, 400, { error: "Invalid directory query." });
+          return json(res, 200, await index().search(entries, bot.id, { ...input.data, savedOnly: url.searchParams.has("saved") }));
+        }
+        if (method !== "PUT") return json(res, 405, { error: "Unsupported action." });
+        const input = collaboratorChange.safeParse(await readBody(req, 2048));
+        if (!input.success || !entries.some(e => e.target === input.data.target)) return json(res, 400, { error: "Unknown collaborator." });
+        index().change(bot.id, input.data.target, input.data.saved);
+        return json(res, 200, { ok: true });
+      }
       if (method === "POST") {
         const { sources, unavailable } = await execution.scan(bot, true, url.searchParams.has("refresh"));
         return json(res, 200, { sources, unavailable });
@@ -97,7 +118,7 @@ export function companyAgentRoutes(deps: CatalogHost & {
       if (url.searchParams.has("index")) {
         const batch = method === "POST" ? batchQuery.safeParse(await readBody(req, 32768)) : undefined;
         if (batch && !batch.success) return json(res, 400, { error: "Invalid index request." });
-        return json(res, 200, await index(entries, url.searchParams.get("index")!, batch?.data.keys));
+        return json(res, 200, await index().sync(entries, url.searchParams.get("index")!, batch?.data.keys));
       }
       return json(res, 200, searchDirectory(entries, input.data));
     }
@@ -111,12 +132,27 @@ export function companyAgentRoutes(deps: CatalogHost & {
     if (!target) return json(res, 404, { error: "No such company agent." });
     const controller = new AbortController();
     res.once("close", () => controller.abort());
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]);
-    const peers = visible.filter(t => t !== target && deps.available(t.bot));
-    const entries: DirectoryEntry[] = peers.map(({ bot, service }) => ({
-      kind: "company", name: bot.name, target: "remote-company-" + bot.id, capabilities: service.capabilities,
-    }));
-    async function execute({ bot, service }: typeof visible[number], message: string, direct: boolean): Promise<string> {
+    const key = input.data.taskId && JSON.stringify([email, input.data.taskId]);
+    const task = (key ? tasks.get(key) : undefined) ?? { deadline: AbortSignal.timeout(120_000), requests: new Set<string>() };
+    if (key && !tasks.has(key)) {
+      tasks.set(key, task);
+      task.deadline.addEventListener("abort", () => tasks.delete(key), { once: true });
+    }
+    const signal = AbortSignal.any([controller.signal, task.deadline]);
+    const trace: CompanyEvent[] = [];
+    async function execute({ bot, service }: typeof visible[number], message: string, ancestors: string[]): Promise<string> {
+      const depth = ancestors.length + 1;
+      const request = JSON.stringify([bot.id, message.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ")]);
+      if (ancestors.includes(bot.id)) return "Delegation declined: this agent is already working on this branch. Report the missing information.";
+      if (task.requests.has(request)) return "This same request was already delegated. Use the existing evidence and report any gaps.";
+      if (task.requests.size >= maxRequests) return "Collaboration budget reached. Return partial findings and remaining gaps.";
+      task.requests.add(request);
+      trace.push({ agent: bot.name, depth, event: "execute" });
+      const path = [...ancestors, bot.id];
+      const peers = visible.filter(t => !path.includes(t.bot.id) && deps.available(t.bot));
+      const entries: DirectoryEntry[] = peers.map(({ bot, service }) => ({
+        kind: "company", name: bot.name, target: "remote-company-" + bot.id, capabilities: service.capabilities,
+      }));
       const active = () => {
         const current = deps.bot(bot.id);
         return !!current && !current.hidden && !current.home && !current.defaultBot && deps.visible(email, bot.id)
@@ -142,22 +178,28 @@ export function companyAgentRoutes(deps: CatalogHost & {
           return result.content.map(block => block.text).join("\n").slice(0, 24_000);
         });
       }
-      const reply = await execution.run(bot, writer, message, evidence, service.bindings ?? [], signal, active, direct ? {
-        find: query => searchDirectory(entries, directoryQuery.parse({ query, limit: 6 })).entries.map(e => ({
-          id: e.target!, name: e.name, capabilities: e.capabilities,
-        })),
-        ask: async (id, question) => {
-          const peer = peers.find(p => "remote-company-" + p.bot.id === id);
-          if (!peer) throw new ServiceError(404, "No such company agent.");
-          return execute(peer, question, false);
+      const saved = index().savedFor(bot.id);
+      const reply = await execution.run(bot, writer, message, evidence, service.bindings ?? [], signal, active, {
+        direct: depth === 1,
+        known: entries.filter(e => saved.has(e.target!)),
+        canAsk: depth < maxDepth && task.requests.size < maxRequests,
+        find: async query => {
+          const page = await index().search(entries, bot.id, directoryQuery.parse({ query, semantic: true, limit: 6 }));
+          trace.push({ agent: bot.name, depth, event: page.entries.some(e => e.similarity !== undefined) ? "semantic" : "keyword", matches: page.entries.map(e => e.name) });
+          return page.entries;
         },
-      } : undefined);
+        ask: async (id, question) => {
+          const peer = visible.find(p => "remote-company-" + p.bot.id === id);
+          if (!peer) throw new ServiceError(404, "No such company agent.");
+          return execute(peer, question, path);
+        },
+      });
       if (!active()) throw new ServiceError(404, "No such company agent.");
       return reply;
     }
     try {
-      const reply = await execute(target, input.data.message, true);
-      return json(res, 200, { reply });
+      const reply = await execute(target, input.data.message, []);
+      return json(res, 200, { reply, trace });
     } catch (error) {
       if (error instanceof ServiceError) return json(res, error.status, { error: error.message });
       console.warn("Company execution failed", target.bot.id, error instanceof Error ? error.name : "unknown");

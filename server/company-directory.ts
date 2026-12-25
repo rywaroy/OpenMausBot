@@ -1,5 +1,4 @@
 import { dimension, embed } from "./directory-embedding.ts";
-import type { localIndex } from "./directory-sync.ts";
 import type { DirectoryEntry, DirectoryQuery, DirectoryPage } from "../shared/company-directory.ts";
 
 const normalize = (text: string) => text.normalize("NFKC").toLowerCase();
@@ -45,7 +44,11 @@ export function searchDirectory(entries: DirectoryEntry[], input: DirectoryQuery
   return { entries: matches.slice(offset, offset + limit).map(m => m.entry), total: matches.length };
 }
 
-export async function searchLocal(index: ReturnType<typeof localIndex>, input: DirectoryQuery): Promise<DirectoryPage> {
+export async function searchLocal(index: {
+  rows: Map<string, { entry: DirectoryEntry; vectors: Float32Array }>;
+  saved: Set<string>;
+  semantic: boolean;
+}, input: DirectoryQuery): Promise<DirectoryPage> {
   const rows = [...index.rows.values()].filter(({ entry }) => !input.savedOnly || (entry.target && index.saved.has(entry.target)));
   const keyword = lexicalMatches(rows.map(r => r.entry), input);
   const exact = keyword.some(({ entry }) => normalize(entry.name) === normalize(input.query) || entry.owner?.email === input.query);
@@ -69,12 +72,18 @@ export async function searchLocal(index: ReturnType<typeof localIndex>, input: D
   }
   if (semantic) {
     const query = await embed(input.query);
+    const terms = normalize(input.query).split(/\s+/).filter(Boolean);
     for (const { entry, vectors } of rows) {
       if (entry.kind === "person" || (input.owner && entry.owner?.email !== input.owner)) continue;
       if (input.kind !== "all" && input.kind !== "capability" && input.kind !== entry.kind) continue;
       for (let i = 0; i < vectors.length; i += dimension) {
         let score = 0;
         for (let j = 0; j < dimension; j++) score += query[j]! * vectors[i + j]!;
+        if (score < 0.55 && terms.length > 1) {
+          const text = normalize(entry.name + " " + entry.capabilities[i / dimension]);
+          const hits = terms.filter(word => word.length > 1 && text.includes(word)).length;
+          if (hits >= 2) add({ ...entry, capabilities: [entry.capabilities[i / dimension]!] }, 0.55 + 0.1 * hits / terms.length);
+        }
         if (score < 0.55) continue;
         add({ ...entry, capabilities: [entry.capabilities[i / dimension]!] }, score, Number(score.toFixed(3)));
       }

@@ -1,4 +1,9 @@
 {
+  "discover.collaborators": "常用协作者",
+  "discover.collaboratorSearch": "搜索企业 Agent 或能力",
+  "discover.link": "将{name}设为常用协作者",
+  "discover.unlink": "从常用协作者移除{name}",
+  "discover.collaboratorHelp": "勾选星标后，当前 Agent 可直接调用对应的协作者。",
   "discover.favorites": "已加入",
   "discover.pin": "将{name}加入本地",
   "discover.unpin": "从本地移除{name}",

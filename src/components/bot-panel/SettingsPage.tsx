@@ -316,7 +316,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
       </SettingsGroup>
 
       <SettingsGroup label={t("botPanel.group.permissions")} anchor="approval">
-        {state.config?.capabilitySharing && (state.config.companyDirectory || !bot.defaultBot) && !placed && ownerOrAdmin && <NavRow data-panel-row="sharing" icon={Share2} title={t("caps.title")} onClick={() => open("sharing")} />}
+        {(state.config?.companyDirectory || (state.config?.capabilitySharing && !bot.defaultBot)) && !placed && ownerOrAdmin && <NavRow data-panel-row="sharing" icon={Share2} title={t("caps.title")} onClick={() => open("sharing")} />}
         <NavRow data-panel-row="access" icon={ShieldCheck} title={t("botPanel.access.title")} value={accessValue} onClick={() => open("access")} />
         <NavRow data-panel-row="check-work" icon={CircleCheck} title={t("botSettings.checkWork.title")} value={t(bot.checkWork ? "botPanel.on" : "botPanel.off")} onClick={() => open("check-work")} />
         <AdvancedSettingsRow />

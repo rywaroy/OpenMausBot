@@ -53,7 +53,10 @@ it("discovers a published service, returns a private lookup to the Personal Agen
       { key: "ask", match: ["LOOKUP-JOB"], steps, reply: "Looking it up." },
       { key: "finish", match: ["HANDBOOK-RESULT"], steps: [{ tool: "search_directory", arguments: { query: "handbook" } }], reply: "LOOKUP-FINAL" },
     ] },
-    [other.id]: { steps: [{ tool: "list_bots", arguments: {} }, { ...steps[1], expectError: true }], reply: "LOOKUP-REFUSED" },
+    [other.id]: { script: [
+      { key: "ask", match: ["LOOKUP-JOB"], steps, reply: "Looking it up." },
+      { key: "finish", match: ["HANDBOOK-RESULT"], steps: [], reply: "SPECIALIST-FINAL" },
+    ] },
   }));
   const send = async (id: string, threadId: string) => {
     const sent = await fetch(url + "/api/bots/" + id + "/messages", { method: "POST",
@@ -69,11 +72,8 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   await expect.poll(() => history(url, owner.threadId), { timeout: hostTimeout(15_000) }).toContain("LOOKUP-FINAL");
   expect(readFileSync(plan + ".evidence.jsonl", "utf8").split("\n").filter(line => line.includes("Search handbook"))).toHaveLength(2);
   await send(other.id, other.activeTaskId);
-  await expect.poll(() => history(url, other.activeTaskId), { timeout: hostTimeout(15_000) }).toContain("LOOKUP-REFUSED");
-  const otherTurn = readFileSync(plan + ".evidence.jsonl", "utf8").split("\n").find(line => line && JSON.parse(line).botId === other.id);
-  expect(otherTurn).toContain("Only the Personal Agent");
-  expect(otherTurn).not.toContain("Search handbook");
-  expect(docs.calls).toEqual([{ name: "search", arguments: { query: question } }]);
+  await expect.poll(() => history(url, other.activeTaskId), { timeout: hostTimeout(15_000) }).toContain("SPECIALIST-FINAL");
+  expect(docs.calls).toEqual(Array(2).fill({ name: "search", arguments: { query: question } }));
   expect(await history(origin, bot.activeTaskId)).not.toContain(question);
   const localDirectory = url + "/api/bots/" + owner.id + "/directory";
   const pin = await fetch(localDirectory, { method: "PUT", headers: { origin: url, "content-type": "application/json" },
@@ -81,6 +81,7 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   expect(pin.status).toBe(200);
   const saved = async () => (await fetch(localDirectory + "?saved=1&refresh=1")).json();
   expect(await saved()).toMatchObject({ total: 1, entries: [{ name: "Handbook", saved: true }] });
+  expect(await (await fetch(url + "/api/bots/" + other.id + "/directory?saved=1")).json()).toMatchObject({ total: 0 });
   const settings = origin + "/api/bots/" + bot.id + "/company-service";
   const publish = (enabled: boolean) => fetch(settings, { method: "PUT", headers: { origin, "content-type": "application/json" },
     body: JSON.stringify({ enabled, capabilities: ["Search benefits"] }) });
@@ -94,7 +95,7 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   const changed = await fetch(origin + "/api/bots/" + bot.id, { method: "PATCH", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ visibility: "admins" }) });
   expect(changed.status).toBe(200);
   expect((await ask()).status).toBe(404);
-  expect(docs.calls).toHaveLength(1);
+  expect(docs.calls).toHaveLength(2);
 }, hostTimeout(60_000));
 
 it("restricts published capabilities and requires two distinct owner approvals", async ({ onTestFinished }) => {
@@ -233,11 +234,17 @@ it("publishes selected MCP operations, resolves saved agents on startup and cons
   const create = async (name: string) => (await runControlOmb(["new-bot", "--name", name, "--url", origin]) as { bot: { id: string } }).bot.id;
   const primary = await create("Archives");
   const helper = await create("Editor");
+  const reviewer = await create("Reviewer");
   writeFileSync(join(dataDir, "routes.json"), JSON.stringify({
     "Name these capabilities": JSON.stringify({ items: [{ index: 0, name: "Read", description: "Read one record" }] }),
     "EDITOR-RESULT": JSON.stringify({ action: "answer", answer: "COMBINED" }),
     "remote execution recorded": JSON.stringify({ action: "ask", id: "remote-company-" + helper, question: "EDIT-SUBTASK" }),
-    "EDIT-SUBTASK": JSON.stringify({ action: "answer", answer: "EDITOR-RESULT" }),
+    "REVIEW-DONE": JSON.stringify({ action: "answer", answer: "EDITOR-RESULT" }),
+    "Review content": JSON.stringify({ action: "ask", id: "remote-company-" + reviewer, question: "REVIEW-SUBTASK" }),
+    "EDIT-SUBTASK": JSON.stringify({ action: "find", query: "Review" }),
+    "REVIEW-SUBTASK": JSON.stringify({ action: "answer", answer: "REVIEW-DONE" }),
+    "already working on this branch": JSON.stringify({ action: "answer", answer: "CYCLE-STOPPED" }),
+    "CYCLE-REQUEST": JSON.stringify({ action: "ask", id: "remote-company-" + primary, question: "REPEAT" }),
     "READ-REQUEST": JSON.stringify({ action: "tool", index: 0, args: { record: 42 } }),
   }));
   const admin = (id: string, method: string, body: object) => fetch(origin + "/api/bots/" + id + "/company-service", {
@@ -249,6 +256,11 @@ it("publishes selected MCP operations, resolves saved agents on startup and cons
   expect((await admin(primary, "PUT", settings)).status).toBe(200);
   const editing = { capabilities: ["Edit"], enabled: true };
   expect((await admin(helper, "PUT", editing)).status).toBe(200);
+  expect((await admin(reviewer, "PUT", { capabilities: ["Review content"], enabled: true })).status).toBe(200);
+  const collaborators = origin + "/api/bots/" + primary + "/company-service/collaborators";
+  expect((await fetch(collaborators, { method: "PUT", headers: { origin, "content-type": "application/json" },
+    body: JSON.stringify({ target: "remote-company-" + helper, saved: true }) })).status).toBe(200);
+  expect(await (await fetch(collaborators + "?saved=1")).json()).toMatchObject({ total: 1, entries: [{ name: "Editor" }] });
   const cookie = sessionCookieName(Number(new URL(origin).port), loadEnvironmentId(dataDir)) + "=" + token;
   const connect = () => connectCompany({ origin, cookie }, dataDir);
   await connect().pin("remote-company-" + primary, true);
@@ -256,8 +268,16 @@ it("publishes selected MCP operations, resolves saved agents on startup and cons
   expect(link.savedAgents()).toMatchObject([{ name: "Archives", description: "Read records" }]);
   const agent = link.get("company-" + primary)!;
   const ask = () => link.query(agent, "READ-REQUEST", AbortSignal.timeout(15000));
-  expect(await ask()).toBe("COMBINED");
+  expect(await ask()).toMatchObject({ reply: "COMBINED", trace: [
+    { agent: "Archives", depth: 1, event: "execute" },
+    { agent: "Editor", depth: 2, event: "execute" },
+    { agent: "Editor", depth: 2, matches: ["Reviewer"] },
+    { agent: "Reviewer", depth: 3, event: "execute" },
+  ] });
   expect(docs.calls).toEqual([{ name: "lookup", arguments: { record: 42 } }]);
+  const cycle = () => link.query(agent, "CYCLE-REQUEST", AbortSignal.timeout(15000), "shared-task");
+  expect((await cycle()).reply).toBe("CYCLE-STOPPED");
+  expect((await cycle()).reply).toContain("already delegated");
   await admin(helper, "PUT", { ...editing, enabled: false });
   await expect(ask()).rejects.toThrow("404");
   await admin(primary, "PUT", { ...settings, enabled: false });

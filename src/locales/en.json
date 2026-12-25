@@ -1,4 +1,9 @@
 {
+  "discover.collaborators": "Frequent collaborators",
+  "discover.collaboratorSearch": "Search company agents or capabilities",
+  "discover.link": "Add {name} as a collaborator",
+  "discover.unlink": "Remove {name} from collaborators",
+  "discover.collaboratorHelp": "Star an agent to make it directly available to this agent.",
   "discover.favorites": "Saved",
   "discover.pin": "Save {name} locally",
   "discover.unpin": "Remove {name} from saved agents",
