@@ -8,7 +8,30 @@ chat takes no directory request unless the agent calls `list_bots`.
 
 ## Try it on one computer
 
-From a checkout with dependencies installed and Node 24, run
+On macOS, open [start.command](../examples/company/start.command) or run
+`pnpm demo:company` from the checkout and visit [the local demo](http://127.0.0.1:4180).
+Use Node 24, the repository dependencies, Swift command line tools and the
+macOS Simplified Chinese sentence embedding. Set `OMB_DEMO_PORT` to change
+the browser port. Ctrl-C closes both temporary servers and clears demo data.
+
+The example launches a separate browser UI on loopback and provisions a
+fixture employee session automatically. Use synthetic questions. Anyone
+using this local demo has the same sample account and publication controls.
+
+- Type `hello` to see a local reply. The three example cards send a question.
+  Click a service in the sidebar to edit an example before sending it.
+- Expand **协作记录** to inspect the request, handoff receipt, tool and reply.
+  Click **企业服务已连接** to unpublish and republish a service. The demo
+  writes the server directory and reads it back through the employee link.
+- **本地语义匹配** runs a local chat-completions adapter with Chinese
+  sentence embeddings, character pairs and sample phrases. Handbook entries,
+  flight schedules and the bilingual phrasebook are synthetic read-only MCP data.
+- **Codex 在线** uses the signed-in Codex CLI for routing, general answers
+  and translation. Selecting it sends each new message to the model provider
+  and uses the account's quota. Translation takes a second model call.
+  Each turn is independent. The demo processes one request at a time.
+
+For the isolated integration and sign-in tests, run
 
 ```sh
 pnpm exec vitest run server/company-agents.e2e.test.ts server/email-signin.test.ts
