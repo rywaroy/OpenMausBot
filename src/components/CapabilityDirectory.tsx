@@ -1,50 +1,124 @@
-import { Building2, ChevronRight, Users } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ArrowLeft, ArrowUpRight, Bot, Building2, ChevronRight, Compass, Search, UserRound, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { DirectoryEntry, DirectoryPage, DirectoryQuery } from "../../shared/company-directory";
+import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { t } from "@/lib/i18n";
-import { isOwnerOrAdmin, readSessionState } from "@/lib/session";
+import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { api } from "@/state/api";
 
-type Entry = { id: string; name: string; capabilities: string[] };
-type Directory = { services: Entry[]; people: Entry[] };
+const tabs = ["all", "company", "person", "agent", "capability"] as const;
+const icons = { person: UserRound, company: Building2, agent: Bot };
+const pageSize = 20;
+type Props = { botId: string; start: (prompt: string) => void };
 
-export function CapabilityDirectory({ botId, start }: { botId: string; start: (prompt: string) => void }) {
-  const [data, setData] = useState<Directory>();
+export function CapabilityDirectory({ compact, ...props }: Props & { compact: boolean }) {
+  const [open, setOpen] = useState(false);
+  const owner = useOwnerOrAdmin();
+  if (!owner) return null;
+  return <>
+    <button onClick={() => setOpen(true)} title={t("discover.title")} aria-label={t("discover.title")} aria-haspopup="dialog"
+      className={compact ? "ui-icon-button mx-auto" : "mx-2 flex w-[calc(100%-1rem)] items-center gap-2 rounded-lg px-3 py-2 text-sm text-ink-secondary hover:bg-control hover:text-ink"}>
+      <Compass size={17} />{!compact && t("discover.title")}
+    </button>
+    {open && <DirectoryDialog {...props} close={() => setOpen(false)} />}
+  </>;
+}
+
+function DirectoryDialog({ botId, start, close }: Props & { close: () => void }) {
+  const dialog = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  useModalDialog(dialog, close);
+  const [kind, setKind] = useState<DirectoryQuery["kind"]>("all");
+  const [query, setQuery] = useState("");
+  const [owner, setOwner] = useState<DirectoryEntry["owner"]>();
+  const [offset, setOffset] = useState(0);
+  const previous = useRef({ query: "", offset: 0 });
+  const [page, setPage] = useState<DirectoryPage>();
   const [offline, setOffline] = useState(false);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => { input.current?.focus(); }, [owner]);
   useEffect(() => {
-    let active = true;
-    const refresh = async () => {
-      if (document.hidden || !isOwnerOrAdmin(await readSessionState())) return;
-      const directory = await api<Directory>("/api/bots/" + botId + "/capabilities", { background: true });
-      if (active) { setData(directory); setOffline(false); }
-    };
-    const update = () => void refresh().catch(() => { if (active) setOffline(true); });
-    update();
-    const timer = window.setInterval(update, 10000);
-    document.addEventListener("visibilitychange", update);
-    return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", update); };
-  }, [botId]);
+    const control = new AbortController();
+    const { signal } = control;
+    setOffline(false);
+    setPage(undefined);
+    const params = new URLSearchParams({ kind: owner ? "agent" : kind, query, offset: String(offset), limit: String(pageSize) });
+    if (owner) params.set("owner", owner.email);
+    const timer = window.setTimeout(() => {
+      void api<DirectoryPage>("/api/bots/" + botId + "/directory?" + params, { signal })
+        .then(data => { if (!signal.aborted) setPage(data); })
+        .catch(() => { if (!signal.aborted) setOffline(true); });
+    }, query ? 180 : 0);
+    return () => { window.clearTimeout(timer); control.abort(); };
+  }, [botId, kind, owner, query, offset, retry]);
 
-  if (offline) return <p className="px-2 text-xs text-ink-secondary">{t("plans.offline")}</p>;
-  if (!data) return null;
-  return <div className="space-y-3 px-2 py-2">
-    {(["people", "services"] as const).map(group => {
-      const services = group === "services";
-      const Icon = services ? Building2 : Users;
-      const entries = data[group].filter(agent => agent.capabilities.length);
-      return entries.length > 0 && <section key={group}>
-        <h3 className="flex items-center gap-2 px-2 py-1.5 text-xs font-medium text-ink-secondary">
-          <Icon size={14} />{t(services ? "plans.services" : "plans.people")}
-        </h3>
-        {entries.map(entry => <button key={entry.id} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-start text-sm hover:bg-control"
-          onClick={() => start(t(services ? "plans.useService" : "plans.usePerson", { name: entry.name }))}>
-          <span className="min-w-0 grow">
-            <span className="block truncate">{entry.name}</span>
-            {entry.capabilities.map(c => <span key={c} className="block truncate text-xs text-ink-secondary" title={c}>{c}</span>)}
-          </span>
-          <ChevronRight size={14} className="shrink-0 text-ink-secondary" />
-        </button>)}
-      </section>;
-    })}
-    <div className="px-2 text-xs text-ink-secondary">{t("plans.privateAgents")}</div>
-  </div>;
+  const choose = (entry: DirectoryEntry) => {
+    if (entry.kind === "person") {
+      previous.current = { query, offset };
+      setOwner(entry.owner);
+      setOffset(0);
+      setQuery("");
+      return;
+    }
+    close();
+    const name = kind === "capability" && !owner ? entry.name + " · " + entry.capabilities[0] : entry.name;
+    start(entry.owner ? t("discover.ask", { name: entry.owner.name, email: entry.owner.email, agent: name }) : t("plans.useService", { name }));
+  };
+
+  return createPortal(<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3" data-thread-overlay
+    onMouseDown={e => { if (e.currentTarget === e.target) close(); }}>
+    <div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("discover.title")}
+      className="ui-modal flex h-[min(640px,90dvh)] w-full max-w-[620px] flex-col overflow-hidden border border-hairline bg-panel text-ink shadow-2xl">
+      <div className="flex shrink-0 items-center gap-3 px-5 pb-3 pt-4">
+        {owner ? <button className="ui-icon-button" onClick={() => { setOwner(undefined); setQuery(previous.current.query); setOffset(previous.current.offset); }} aria-label={t("discover.back")}><ArrowLeft size={18} /></button> : <Compass size={20} />}
+        <div className="min-w-0 grow">
+          <h2 className="truncate text-base font-semibold">{owner ? t("discover.owned", { name: owner.name }) : t("discover.title")}</h2>
+          {owner && <p className="truncate text-xs text-ink-secondary">{[owner.department, owner.email].filter(Boolean).join(" · ")}</p>}
+        </div>
+        <button aria-label={t("common.close")} onClick={close} className="ui-icon-button"><X size={18} /></button>
+      </div>
+      <label className="mx-5 flex shrink-0 items-center gap-2 rounded-xl border border-hairline bg-card px-3 py-2.5 text-ink-secondary focus-within:border-focus">
+        <Search size={16} />
+        <input ref={input} type="search" maxLength={200} value={query} className="min-w-0 grow bg-transparent text-sm text-ink outline-none"
+          placeholder={t(owner ? "discover.filter" : "discover.search")} aria-label={t("discover.search")}
+          onChange={event => { setQuery(event.target.value); setOffset(0); }} />
+      </label>
+      {!owner && <div className="flex shrink-0 flex-wrap gap-1 px-4 pt-3">
+        {tabs.map(tab => <button key={tab} aria-pressed={kind === tab} onClick={() => { setKind(tab); setOffset(0); }}
+          className="rounded-lg px-2.5 py-1.5 text-[13px] text-ink-secondary hover:bg-control aria-pressed:bg-control aria-pressed:font-medium aria-pressed:text-ink">{t(`discover.${tab}`)}</button>)}
+      </div>}
+      <div className="mt-3 min-h-0 grow overflow-y-auto border-t border-hairline px-3 py-2" aria-busy={!page && !offline}>
+        {offline ? <div className="flex flex-col items-center gap-3 p-8 text-sm text-ink-secondary" role="alert">
+          {t("plans.offline")}<button className="ui-button" onClick={() => setRetry(n => n + 1)}>{t("sidebar.people.retry")}</button>
+        </div> : !page || !page.entries.length ? <p role="status" className="p-8 text-center text-sm text-ink-secondary">
+          {t(!page ? "discover.loading" : owner && !query ? "discover.noAgents" : "discover.empty")}
+        </p> : page.entries.map((entry, index) => {
+          const Icon = icons[entry.kind];
+          const person = entry.kind === "person";
+          const label = entry.owner ? (person ? [entry.owner.department, entry.owner.email].filter(Boolean).join(" · ") : entry.owner.name) : t("discover.company");
+          return <button key={index} onClick={() => choose(entry)}
+            className="group flex w-full items-center gap-3 rounded-xl px-3 py-3 text-start hover:bg-control focus-visible:bg-control">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-hairline bg-card text-ink-secondary"><Icon size={19} /></span>
+            <span className="min-w-0 grow">
+              <span className="flex flex-wrap items-baseline gap-x-2">
+                <span className="min-w-0 truncate text-sm font-medium">{entry.name}</span>
+                <span className="truncate text-xs text-ink-secondary">{label}</span>
+              </span>
+              <span className="mt-0.5 block break-words text-[13px] text-ink-secondary">{person ? t("discover.view") : entry.capabilities.join(" · ")}</span>
+            </span>
+            {person ? <ChevronRight className="shrink-0 text-ink-tertiary" size={16} /> : <ArrowUpRight className="shrink-0 text-ink-tertiary group-hover:text-ink" size={16} />}
+          </button>;
+        })}
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-hairline px-5 py-3 text-xs text-ink-secondary">
+        <span>{t("discover.hint")}</span>
+        {page && page.total > pageSize && <div className="flex shrink-0 items-center gap-2">
+          <button disabled={!offset} className="ui-button ui-button-sm" onClick={() => setOffset(offset - pageSize)}>{t("discover.prev")}</button>
+          {1 + offset / pageSize} / {Math.ceil(page.total / pageSize)}
+          <button disabled={offset + pageSize >= page.total} className="ui-button ui-button-sm" onClick={() => setOffset(offset + pageSize)}>{t("discover.next")}</button>
+        </div>}
+      </div>
+    </div>
+  </div>, document.body);
 }

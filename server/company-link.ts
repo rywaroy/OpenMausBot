@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { directoryPage, type DirectoryQuery } from "../shared/company-directory.ts";
 import type { Appointment } from "../shared/personal-plans.ts";
 import type { Mailbox, PeerAction } from "./peer-exchange.ts";
 import { z } from "zod";
@@ -41,16 +42,26 @@ export function connectCompany(config: unknown) {
     if (!response.ok) throw new Error(`Company agent request failed (HTTP ${response.status}).`);
     return response.json();
   }
-  const exchange = people ? async (action?: PeerAction) => await request(AbortSignal.timeout(8000), action, "exchanges") as Mailbox : undefined;
+  const exchange = people ? async (action?: PeerAction) => await request(AbortSignal.timeout(8000), action, "exchanges?active") as Mailbox : undefined;
   const members = () => request(AbortSignal.timeout(5000), undefined, "exchanges?directory") as Promise<Mailbox>;
   return {
     exchange, members,
     people: people ? async () => await request(AbortSignal.timeout(8000), undefined, "people") as { items: { booked?: Appointment }[] } : undefined,
     get: (id: string) => peers.get(id),
+    async search(input: DirectoryQuery) {
+      const params = new URLSearchParams({ directory: "1" });
+      for (const [key, value] of Object.entries(input)) params.set(key, String(value));
+      const page = directoryPage.parse(await request(AbortSignal.timeout(5000), undefined, "agents?" + params));
+      for (const row of page.entries) {
+        if (row.kind !== "company" || !row.target) continue;
+        const id = row.target.slice("remote-".length);
+        peers.set(id, { company: true, id, botId: id.slice("company-".length), name: row.name });
+      }
+      return page;
+    },
     async list() {
       const [raw, contacts] = await Promise.all([request(AbortSignal.timeout(5000)), people ? members() : undefined]);
       const { agents } = directory.parse(raw);
-      peers.clear();
       const services = agents.map(({ id: botId, name, capabilities }) => {
         const id = "company-" + botId;
         peers.set(id, { company: true, id, botId, name });

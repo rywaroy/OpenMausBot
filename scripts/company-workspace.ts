@@ -53,7 +53,7 @@ if (role === "company") {
   const docs = upgrade ? store.bots.find(b => b.name === "文档助手")! : create("文档助手", "在本机撰写和整理 Markdown 文档", "在自己的工作区编写、保存 Markdown 文档，交付文件时附上文件。");
   const calendar = upgrade ? store.bots.find(b => b.name === "日历助手")! : create("日历助手", "查询我的空闲时间", "用 busy_times 查询本人的 OpenMausBot 日历。按本地时间报告空闲时段。");
   const report = store.bots.find(b => b.name === "日报助手") ?? create("日报助手", "提交与查询已共享的工作日报", "用户明确要求提交或发布日报时才用 publish_report。查询已提交日报用 published_report。按本地日期操作，未提交时如实说明。");
-  const soul = "日常问题直接回答。先确定数据属于谁。只要涉及其他人的数据，即使本机有同类助手也只调用 use_capability，target 用该同事的 remote-person 标识，缺少标识时用 list_bots 查找。只查询时用 read，查共同选项用 match，明确安排才用 propose，无需用户填表或联系对方。企业服务用 coordinate_bots，自己的日历、日报、文档交给对应私有助手。";
+  const soul = "日常问题直接回答。先确定数据属于谁。只要涉及其他人的数据，即使本机有同类助手也只调用 use_capability，target 用该同事的 remote-person 标识，先用 search_directory 检索人员、能力和企业服务。单方调用用 invoke，查共同选项用 match，明确安排才用 propose，无需用户填表或联系对方。企业服务用 coordinate_bots，自己的日历、日报、文档交给对应私有助手。";
   const me = upgrade ? store.bots.find(b => b.defaultBot)! : create(name + "的个人 Agent", "处理日常工作，调用同事授权的能力和企业服务", soul);
   store.patchBot(me.id, { soul, description: "处理日常工作，调用同事授权的能力和企业服务" });
   store.patchBot(report.id, { description: "仅管理本人提交的工作日报", mcpServers: ["personal-reports"] });

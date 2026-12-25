@@ -62,7 +62,9 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
 
   async function invoke(input: unknown, thread: string) {
     const { target, mode, request } = invocation.parse(input);
-    const [encoded, capability] = target.slice("remote-person-".length).split(".");
+    const [encoded, suffix] = target.slice("remote-person-".length).split(".");
+    const agent = suffix?.startsWith("agent-") ? suffix.slice(6) : undefined;
+    const capability = agent ? undefined : suffix;
     const to = Buffer.from(encoded!, "base64url").toString();
     const id = randomUUID();
     let offer: Exchange["offer"];
@@ -74,7 +76,7 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
       if (!options.length) return { result: "本人在这个范围内没有可选方案。" };
       offer = { options, args, tool: grant.tools[0]!.tool };
     }
-    const { people } = await exchange({ kind: "invoke", id, to, capability, request: redactSecretsInText(request), mode, offer });
+    const { people } = await exchange({ kind: "invoke", id, to, agent, capability, request: redactSecretsInText(request), mode, offer });
     const owner = people.find(p => p.id === to)!.name;
     if (mode === "propose") {
       local[id] = { thread };
@@ -129,7 +131,7 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
 
   async function provide(x: Exchange, person: Mailbox["people"][number]) {
     const available = allowed(person);
-    const indirect = available.filter(g => !g.direct);
+    const indirect = available.filter(g => !g.direct && (!x.agent || sharing.agentKey(g) === x.agent));
     const grant = x.capability ? available.find(g => g.direct && g.id === x.capability)
       : x.offer ? indirect.find(g => g.commit && !g.approval && g.tools[0]!.tool === x.offer!.tool) : await select(indirect, x.request);
     if (!grant) return { kind: "result" as const, id: x.id, result: "没有可用于此请求的已授权能力。" };
@@ -151,20 +153,12 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
     if (!allowed(person).some(g => fingerprint(g) === fingerprint(grant))) return { kind: "result" as const, id: x.id, result: "授权已撤回。" };
     return { kind: "result" as const, id: x.id, result: answer.result };
   }
-  let directory = "";
   let polling = false;
   async function poll() {
     if (polling || !personal()) return;
     polling = true;
     try {
       const { items, self, people } = await exchange({ kind: "publish", grants: sharing.publish() });
-      directory = people.flatMap(person => {
-        const target = "remote-person-" + Buffer.from(person.id).toString("base64url");
-        return [
-          ...(person.capabilities.length ? [{ owner: person.name, target, capabilities: person.capabilities }] : []),
-          ...(person.direct ?? []).map(g => ({ owner: person.name, target: target + "." + g.id, capabilities: [g.description] })),
-        ];
-      }).map(row => JSON.stringify(row)).join("\n");
       for (const x of items) {
         const peer = x.to === self ? x.from : x.to;
         const person = people.find(p => p.id === peer);
@@ -252,5 +246,5 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
       await poll();
     };
   }
-  return { invoke, poll, respond, route: sharing.route, directory: () => directory };
+  return { invoke, poll, respond, route: sharing.route };
 }

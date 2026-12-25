@@ -2,12 +2,19 @@
 
 Use the regular Personal Agent conversation. Ask “What did Ming submit in
 today’s report?” or “When are Ming and I both free tomorrow afternoon?”
-The sidebar shows the capabilities available to the current owner. Selecting
-a name starts a draft in the same composer. No separate inbox is required.
+Open **Discover** (探索与发现) in the sidebar to browse company agents,
+employees, their published agents and capabilities. Search by name, email,
+department or capability. Use spaces to combine keywords. Open a person
+to see their agents. Choosing an agent adds a draft to your own Personal
+Agent conversation. You can also ask your assistant directly.
 
-The Personal Agent uses `list_bots` for discovery. Public company agents
+The Personal Agent uses `search_directory` on demand. The company server
+filters visible records before ranking and paging results. The tool returns
+up to six matches per call. The dialog shows twenty per page. `list_bots`
+continues to list the original local and linked teammates. Company agents
 receive a standalone question via `coordinate_bots`. For another employee’s
-data, the caller invokes `use_capability` on that person’s Personal Agent.
+data the caller uses `use_capability` with the exact returned target. A
+specialist target limits selection to that agent on the provider’s device.
 The target checks the authenticated reader, chooses an authorized private
 specialist, extracts arguments from the MCP schema and runs the authorized
 tools. The specialist answers from the result. Neither the target's chat
@@ -50,18 +57,17 @@ Omitting `--people` grants only company services.
    (能力与共享). The app lists enabled model-invocable Skills and allowed
    MCP tools. It asks the agent's model to suggest names, descriptions and
    tool bindings. The suggestions stay private until the owner publishes.
-2. Select one capability. Review the suggested tools, then choose individual
-   members, a department, or everyone in the company directory. Department
-   selection appears when members have a `department` in `company-people.json`.
-   The company server and the provider both check access. Direct access gives
-   callers a specific capability ID and skips model selection on the provider.
+2. Select a capability and review its suggested tools. New publications
+   show the agent name and selected capability to all company members.
+   Existing recipient restrictions stay in effect. The server and provider
+   both check access. Unpublished agents stay private.
 3. Review data access. The MCP runs with the provider's account. Choose a
    caller field to have the host supply the authenticated member email in
    that string argument. The tool must enforce the intended data scope.
    Only publish a tool whose results are safe for the selected members.
 4. Publish. Ask the caller's Personal Agent a question in its usual conversation.
    Authorized capabilities appear automatically. Use the same settings
-   to change recipients or stop sharing. A change to a Skill or tool requires
+   to update the description or stop sharing. A change to a Skill or tool requires
    review and saving again.
 
 Skill execution uses the installed SKILL.md with the explicitly selected

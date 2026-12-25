@@ -95,9 +95,10 @@ export function createSharing(deps: CapabilityHost, notify: () => Promise<void>)
         (!g.skill || enabled(bot).some(s => s.name === g.skill && s.sha256 === g.checksum));
     });
   }
+  const agentKey = (g: Grant) => key(g.botId, "directory");
   function publish() {
     return grants().map(g => ({
-      id: g.id, description: advertised(g), readers: g.readers, departments: g.departments, audience: g.audience, direct: g.direct,
+      id: g.id, agent: agentKey(g), agentName: deps.store.bot(g.botId)!.name, description: advertised(g), readers: g.readers, departments: g.departments, audience: g.audience, direct: g.direct,
     }));
   }
 
@@ -204,5 +205,5 @@ export function createSharing(deps: CapabilityHost, notify: () => Promise<void>)
     return json(res, 200, rule);
   };
 
-  return { grants, publish, route };
+  return { grants, publish, route, agentKey };
 }

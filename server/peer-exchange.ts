@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import type { DirectoryEntry } from "../shared/company-directory.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { PASS, type RouteHandler } from "./routes/pass.ts";
 
@@ -11,9 +12,9 @@ export const invocation = z.object({ target: z.string().startsWith("remote-perso
 const option = z.object({ key: text, label: text });
 const offer = z.object({ tool: text, args: z.record(z.string(), z.unknown()), options: z.array(option).min(1).max(64) });
 const source = z.string().regex(/^[a-f0-9]{24}$/);
-const task = z.object({ id, capability: source.optional(), to: z.string().email(), mode, request: text, offer: offer.optional() });
+const task = z.object({ id, agent: source.optional(), capability: source.optional(), to: z.string().email(), mode, request: text, offer: offer.optional() });
 const action = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("publish"), grants: z.array(z.object({ readers: z.array(z.string().email()), description: text, id: source.optional(), direct: z.boolean().optional(), audience: z.enum(["department", "company", "people"]).optional(), departments: z.array(z.string()).optional() })) }),
+  z.object({ kind: z.literal("publish"), grants: z.array(z.object({ readers: z.array(z.string().email()), description: text, agent: source.optional(), agentName: text.optional(), id: source.optional(), direct: z.boolean().optional(), audience: z.enum(["department", "company", "people"]).optional(), departments: z.array(z.string()).optional() })) }),
   task.extend({ kind: z.literal("invoke") }),
   z.object({ kind: z.literal("hold"), id }),
   z.object({ kind: z.literal("result"), id, result: z.string().max(16000) }),
@@ -37,27 +38,58 @@ export interface Mailbox {
   items: Exchange[];
 }
 
-export function peerExchangeRoute(dir: string): RouteHandler {
+export function createPeerExchange(dir: string) {
   const file = join(dir, "company-decisions.json");
   const roster = join(dir, "company-people.json");
   const directory = z.array(z.object({ name: text, email: z.string().email().toLowerCase(), department: z.string().trim().min(1).optional() }));
   const grants = new Map<string, Extract<PeerAction, {kind: "publish"}>["grants"]>();
   const tasks: Exchange[] = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
-  return async ({ path, method, url, req, auth, readBody, res, json }) => {
+  const readMembers = () => directory.parse(JSON.parse(readFileSync(roster, "utf8")));
+  type Member = z.infer<typeof directory>[number];
+  function visible(member: Member, owner: string) {
+    return (grants.get(owner) ?? []).filter(g => g.audience === "company" ||
+      (g.audience === "department" ? member.department && g.departments?.includes(member.department) : g.readers.includes(member.email)));
+  }
+
+  function entries(email: string): DirectoryEntry[] {
+    if (!existsSync(roster)) return [];
+    const members = readMembers();
+    const member = members.find(m => m.email === email);
+    if (!member) return [];
+    const rows: DirectoryEntry[] = [];
+    for (const owner of members) {
+      if (owner.email === email) continue;
+      const base = "remote-person-" + Buffer.from(owner.email).toString("base64url");
+      const agents = new Map<string, DirectoryEntry>();
+      const capabilities: string[] = [];
+      for (const g of visible(member, owner.email)) {
+        const target = g.direct ? base + "." + g.id : g.agent ? base + ".agent-" + g.agent : base;
+        const entry = agents.get(target) ?? { kind: "agent", name: g.agentName ?? g.description, owner, target, capabilities: [] };
+        entry.capabilities.push(g.description);
+        agents.set(target, entry);
+        if (!g.direct) capabilities.push(g.description);
+      }
+      rows.push({ kind: "person", name: owner.name, owner, target: capabilities.length ? base : undefined, capabilities });
+      rows.push(...agents.values());
+    }
+    return rows;
+  }
+
+  const route: RouteHandler = async ({ path, method, url, req, auth, readBody, res, json }) => {
     if (path !== "/api/company/exchanges" || !existsSync(roster)) return PASS;
     const email = auth.kind === "session" && auth.session.companyLink === "people" && auth.session.email;
-    const members = directory.parse(JSON.parse(readFileSync(roster, "utf8")));
+    const members = readMembers();
     const member = members.find(m => m.email === email);
     if (!email || !member) return json(res, 403, { error: "Directory membership required." });
-    const people = members.filter(m => m.email !== email).map(m => {
-      const allowed = (grants.get(m.email) ?? []).filter(g => g.audience === "company" ||
-        (g.audience === "department" ? member.department && g.departments?.includes(member.department) : g.readers.includes(email)));
+    const contact = (m: Member) => {
+      const allowed = visible(member, m.email);
       return { id: m.email, name: m.name, department: m.department,
         capabilities: allowed.filter(g => !g.direct).map(g => g.description),
         direct: allowed.flatMap(g => g.direct && g.id ? [{ id: g.id, description: g.description }] : []),
       };
-    });
-    if (method === "GET" && url.searchParams.has("directory")) return json(res, 200, { self: email, people, items: [] });
+    };
+    const contacts = members.filter(m => m.email !== email);
+    if (method === "GET" && url.searchParams.has("directory")) return json(res, 200, { self: email, people: contacts.map(contact), items: [] });
     const input = method === "POST" ? action.safeParse(await readBody(req, 65536)) : undefined;
     if (input && !input.success) return json(res, 400, { error: "Invalid capability request." });
     const a = input?.data;
@@ -67,8 +99,8 @@ export function peerExchangeRoute(dir: string): RouteHandler {
     const involved = (x: Exchange) => x.from === email || x.to === email;
     if (a?.kind === "publish") grants.set(email, a.grants);
     else if (a?.kind === "invoke") {
-      const recipient = people.find(p => p.id === a.to);
-      const available = a.capability ? recipient?.direct.some(g => g.id === a.capability) : recipient?.capabilities.length;
+      const available = contacts.some(m => m.email === a.to) && visible(member, a.to).some(g =>
+        a.capability ? g.direct && g.id === a.capability : !g.direct && (!a.agent || g.agent === a.agent));
       if (!available || (a.capability && a.offer) || tasks.some(x => x.id === a.id) || (a.mode !== "read") !== !!a.offer)
         return json(res, 403, { error: "Capability unavailable." });
       tasks.push({ ...a, from: email, state: "pending", expires: Date.now() + 60000, approvals: [] });
@@ -94,6 +126,10 @@ export function peerExchangeRoute(dir: string): RouteHandler {
       else return json(res, 409, { error: "Decision no longer available." });
       if (x.selected) writeFileAtomic(file, JSON.stringify(tasks.filter(t => t.selected)), { mode: 0o600 });
     }
-    return json(res, 200, { self: email, people, items: tasks.filter(involved) } satisfies Mailbox);
+    const items = tasks.filter(involved);
+    const peers = new Set(items.map(x => x.from === email ? x.to : x.from));
+    const people = contacts.filter(m => !url.searchParams.has("active") || peers.has(m.email)).map(contact);
+    return json(res, 200, { self: email, people, items } satisfies Mailbox);
   };
+  return { route, entries };
 }

@@ -1082,6 +1082,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   // as a move to the top or into an Unread list. Only a pin, a drag, Alt+Up/Down or a move to a department moves a row.
   const floats = () => false;
   const { primary, unsectionedChief } = saved;
+  const directoryStarter = useRef("");
   const personal = state.config?.companyDirectory && state.bots.find(bot => bot.defaultBot && !bot.hidden);
   const { pinnedBots, filed, unreadBots, unreadCount, sectionChiefs, sectionedBots, unsectionedBots, inPlace } = sidebarBotRows(saved, floats, false);
   /** A group's row; with `open`, the row of a default group nobody opened yet (DefaultGroupRow). */
@@ -1316,12 +1317,13 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
               <BotListItem {...botRow(unsectionedChief)} />
             </div>
           ))}
-          {personal && !q && density !== "icons" && <CapabilityDirectory key={personal.id} botId={personal.id}
+          {personal && !q && <CapabilityDirectory compact={density === "icons"} key={personal.id} botId={personal.id}
             start={prompt => {
               const fresh = state.newChat?.botId === personal.id;
               if (!fresh) openBot(dispatch, personal, showThreads);
               const threadId = fresh ? newChatThreadId(personal.id) : personal.threadId;
-              startComposerDraft(`bot:${personal.id}:${threadId}`, prompt, []);
+              startComposerDraft(`bot:${personal.id}:${threadId}`, prompt, [directoryStarter.current]);
+              directoryStarter.current = prompt;
               if (phone) onClose();
               requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('main [data-tour="composer"] textarea')?.focus());
             }} />}

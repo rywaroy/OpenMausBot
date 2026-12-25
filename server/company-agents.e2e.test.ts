@@ -45,14 +45,14 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   const owner = bots.find(b => b.defaultBot)!;
   const plan = join(local.info.dataDir, "room-plan.json");
   const question = "How many leave days?";
-  const steps = [{ tool: "list_bots", arguments: {} },
+  const steps = [{ tool: "search_directory", arguments: { query: "handbook" } },
     { arguments: { bot_ids: ["remote-company-" + bot.id], message: question } }];
   writeFileSync(plan, JSON.stringify({
     [owner.id]: { script: [
       { key: "ask", match: ["LOOKUP-JOB"], steps, reply: "Looking it up." },
       { key: "finish", match: ["HANDBOOK-RESULT"], reply: "LOOKUP-FINAL" },
     ] },
-    [other.id]: { steps: [steps[0], { ...steps[1], expectError: true }], reply: "LOOKUP-REFUSED" },
+    [other.id]: { steps: [{ tool: "list_bots", arguments: {} }, { ...steps[1], expectError: true }], reply: "LOOKUP-REFUSED" },
   }));
   const send = async (id: string, threadId: string) => {
     const sent = await fetch(url + "/api/bots/" + id + "/messages", { method: "POST",
@@ -170,14 +170,30 @@ it("restricts published capabilities and requires two distinct owner approvals",
   expect(catalog.published).toEqual([]);
   expect(catalog.tools).toMatchObject([{ tool: "submit", fields: ["owner"], readOnly: false }]);
   const record = catalog.sources.find(s => s.mcp?.tool === "submit")!;
+  const { bots: local } = await (await fetch(base + "/api/bots?messages=0")).json() as { bots: { id: string; defaultBot?: unknown }[] };
+  const directory = async (params: string) => {
+    const response = await fetch(base + "/api/bots/" + local.find(b => b.defaultBot)!.id + "/directory?" + params);
+    expect(response.status).toBe(200);
+    return await response.json() as import("../shared/company-directory.ts").DirectoryPage;
+  };
   const headers = { origin: base, "content-type": "application/json" };
   const save = (approval: boolean) => fetch(path + "/" + record.id, { method: "PUT", headers, body: JSON.stringify({
     id: record.id, name: "Submit", description: "Submit", audience: "people", departments: [], readers: [contacts[0]!.email],
     direct: true, approval, tools: [{ ...record.mcp, callerField: "owner" }],
   }) });
+  expect((await directory("kind=person&query=Sales")).entries.map(e => e.name)).toEqual(["Ada"]);
+  expect((await directory("kind=person&limit=1&offset=1")).entries.map(e => e.name)).toEqual(["Sam"]);
   expect((await save(false)).status).toBe(400);
   expect((await save(true)).status).toBe(200);
   expect((await mailbox(ada())).people.find(p => p.id === request.to)?.direct).toEqual([{ id: record.id, description: "Submit" }]);
+  const personDirectory = async (index: number, query: string) => {
+    const cookie = sessionCookieName(Number(new URL(origin).port), loadEnvironmentId(dataDir)) + "=" + tokens[index];
+    return await (await fetch(origin + "/api/company/agents?directory=1&" + query, { headers: { cookie } })).json() as import("../shared/company-directory.ts").DirectoryPage;
+  };
+  expect((await personDirectory(0, "owner=ming@example.test&kind=agent")).entries).toMatchObject([{ name: "Forms", owner: { name: "小明" }, capabilities: ["Submit"] }]);
+  expect((await personDirectory(0, "query=小明的Forms")).entries.map(e => e.name)).toEqual(["Forms"]);
+  expect((await personDirectory(0, "kind=capability&query=submit")).total).toBe(1);
+  expect((await personDirectory(2, "kind=agent&query=Forms")).total).toBe(0);
   expect((await sam({ ...order, capability: record.id })).status).toBe(403);
   expect((await fetch(path + "/" + record.id, { method: "DELETE", headers })).status).toBe(200);
   expect((await ada({ ...order, id: crypto.randomUUID(), capability: record.id })).status).toBe(403);

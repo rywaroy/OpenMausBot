@@ -7,6 +7,8 @@ import type { McpServerSpec } from "../contracts.ts";
 import type { BotRecord } from "../store.ts";
 import type { SideJobs } from "../side-jobs.ts";
 import { redactSecretsInText } from "../redact.ts";
+import { searchDirectory } from "../company-directory.ts";
+import { directoryQuery, type DirectoryEntry } from "../../shared/company-directory.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 
 const services = z.array(z.object({
@@ -27,6 +29,7 @@ const query = z.object({ botId: z.string(), message: z.string().trim().min(1).ma
 
 export function companyAgentRoutes(deps: {
   dataDir: string;
+  people(email: string): DirectoryEntry[];
   bot(id: string): BotRecord | null;
   visible(email: string, id: string): boolean;
   available(bot: BotRecord): boolean;
@@ -34,7 +37,7 @@ export function companyAgentRoutes(deps: {
   jobs: SideJobs;
 }): RouteHandler {
   const file = join(deps.dataDir, "company-services.json");
-  return async ({ method, path, res, auth, json, readBody, req }) => {
+  return async ({ method, path, url, res, auth, json, readBody, req }) => {
     if (path !== "/api/company/agents") return PASS;
     const email = auth.kind === "session" && auth.session.email;
     if (!email) return json(res, 403, { error: "Sign in with your company email." });
@@ -44,6 +47,17 @@ export function companyAgentRoutes(deps: {
       if (!bot || bot.hidden || bot.home || bot.defaultBot || !deps.visible(email, bot.id)) return [];
       return [{ bot, service }];
     });
+    if (method === "GET" && url.searchParams.has("directory")) {
+      const input = directoryQuery.safeParse(Object.fromEntries(url.searchParams));
+      if (!input.success) return json(res, 400, { error: "Invalid directory query." });
+      const entries: DirectoryEntry[] = visible.map(({ bot, service }) => ({
+        kind: "company", name: bot.name, target: "remote-company-" + bot.id, capabilities: service.capabilities,
+      }));
+      if (auth.kind === "session" && auth.session.companyLink === "people" && input.data.kind !== "company") {
+        entries.push(...deps.people(email));
+      }
+      return json(res, 200, searchDirectory(entries, input.data));
+    }
     if (method === "GET") return json(res, 200, { agents: visible.map(({ bot, service }) => ({
       id: bot.id, name: bot.name, capabilities: service.capabilities,
     })) });

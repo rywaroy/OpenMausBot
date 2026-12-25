@@ -35,6 +35,7 @@ export interface CatalogProfile {
   /** A direct chat whose bot may pick where it works (Works on is not Off and no team computer is its own): select_computer
    * is mounted, and the harness refuses a pick on any turn but a person's own message. */
   computerSelection?: boolean;
+  companyDirectory?: boolean;
   peerCapabilities?: boolean;
   /** This server can give a bot a Local VM: a supported container runtime is installed on the host.
    * Absent means it can. */
@@ -70,6 +71,7 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     team: env.OMB_TEAM_PEOPLE === "1",
     board: env.OMB_TEAM_BOARD === "1",
     mausbot: env.OMB_MAUSBOT === "1",
+    companyDirectory: env.OMB_PEER_CAPABILITIES === "services" || env.OMB_PEER_CAPABILITIES === "1",
     peerCapabilities: env.OMB_PEER_CAPABILITIES === "1",
     computerSelection: env.OMB_COMPUTER_SELECTION === "1",
     localVm: env.OMB_LOCAL_VM !== "0",
