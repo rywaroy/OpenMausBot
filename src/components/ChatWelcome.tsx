@@ -1,4 +1,4 @@
-import { Building2, CalendarClock, FileText, Mail, Monitor, Search, Users, type LucideIcon } from "lucide-react";
+import { Building2, CalendarClock, Mail, Monitor, Search, Users, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, type MouseEvent, type RefObject } from "react";
 
 import { botButtonTone } from "@/lib/bot-button";
@@ -75,10 +75,8 @@ const STARTERS: Starter[] = [
   { id: "automate", icon: CalendarClock, title: "chat.welcome.automate", hint: "chat.welcome.automateHint", start: "chat.welcome.automateStart" },
 ];
 const COLLABORATION: Starter[] = [
-  { id: "invite", icon: Users, title: "plans.meet", hint: "plans.meetHint", start: "plans.meetStart" },
+  { id: "people", icon: Users, title: "plans.people", hint: "plans.peopleHint", start: "plans.peopleStart" },
   { id: "service", icon: Building2, title: "plans.services", hint: "plans.serviceHint", start: "plans.serviceStart" },
-  { id: "time", icon: CalendarClock, title: "plans.check", hint: "plans.checkHint", start: "plans.checkStart" },
-  { id: "draft", icon: FileText, title: "plans.write", hint: "plans.writeHint", start: "plans.writeStart" },
 ];
 const startText = (starter: Starter) => `${t(starter.start)} `;
 

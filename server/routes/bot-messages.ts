@@ -82,6 +82,7 @@ export interface BotMessageRouteDeps {
   desktopManaged: boolean;
   cloudHome: boolean;
   DirectSendRefused: abstract new (...args: never[]) => { readonly status: number; readonly body: Record<string, unknown> };
+  peerResponse?(thread: string, text: string, replyTo?: string): (() => Promise<void>) | undefined;
   acceptDirectSend(input: DirectSendInput, guardedStart?: (currentAtStart: BotRecord) => Promise<DirectSendReceipt>): Promise<DirectSendReceipt>;
   directSendRefusal(botId: string, threadId: string): { status: number; body: Record<string, unknown> } | null;
   startTurn(botId: string, text: string, opts?: {
@@ -395,6 +396,15 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           ...(sendId ? { sendId } : {}),
         });
         return json(res, 202, { ok: true, threadId, message });
+      }
+      if (bot.defaultBot && ownerReview(auth, req) && (auth.kind === "loopback" || auth.kind === "session") &&
+        !guarded && !press && !appSent && !retried && !onBehalfOf && !pointed && !pageAttached) {
+        const respond = deps.peerResponse?.(threadId, text, replyTo?.id);
+        if (respond) {
+          const message = store.appendMessage(threadId, { role: "user", kind: "text", text, sendId, replyToId: replyTo?.id });
+          await respond();
+          return json(res, 202, { ok: true, threadId, message });
+        }
       }
       const guardedStart = guarded
         ? async (currentAtStart: BotRecord): Promise<DirectSendReceipt> => {

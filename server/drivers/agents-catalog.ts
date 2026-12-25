@@ -213,14 +213,12 @@ const TOOL_DEFINITIONS = [
     } },
   },
   {
-    name: "plan_meeting",
-    description: "With no arguments, find meeting contacts and current time. With to, title, start, minutes and optional place, prepare an invitation for the user to review. Never sends or books.",
-    inputSchema: { type: "object", properties: {
-      to: { type: "string", description: "Exact contact id from plan_meeting." },
-      title: { type: "string" },
-      start: { type: "string", description: "ISO 8601 with UTC offset." },
-      minutes: { type: "integer", minimum: 5, maximum: 1440 },
-      place: { type: "string" },
+    name: "use_capability",
+    description: "Invoke a colleague's authorized personal capability. Discover the exact personal agent id with list_bots. Their personal agent will route to an allowed private specialist and return only its result. No person is messaged.",
+    inputSchema: { type: "object", required: ["target", "request", "mode"], properties: {
+      target: { type: "string", description: "Exact remote-person id from list_bots." },
+      request: { type: "string", description: "The minimal information request, preserving dates and constraints. Never send secrets or history." },
+      mode: { type: "string", enum: ["read", "match", "propose"], description: "read for information from the other person, match for compatible options across both owners without side effects, propose only when explicitly asked to arrange something. Proposals require both owners to approve." },
     } },
   },
   {
@@ -944,7 +942,7 @@ function catalogTools(profile: CatalogProfile) {
   const BOT_SCOPED_TOOLS = TOOL_DEFINITIONS.filter((tool) =>
     (profile.botId === WATCHER_OPTIONS_CARD_BOT_ID || !WATCHER_TOOL_NAMES.has(tool.name)) &&
     (profile.memoryEnabled !== false || (tool.name !== "memory_update" && tool.name !== "memory_log" && tool.name !== "propose_team_memory")) &&
-    (profile.personalPlans === true || tool.name !== "plan_meeting") &&
+    (profile.peerCapabilities === true || tool.name !== "use_capability") &&
     (profile.computerSelection === true || tool.name !== "select_computer") &&
     (profile.room !== true || !ROOM_REFUSED_TOOL_NAMES.has(tool.name)) && (profile.room === true || !ROOM_PLAN_TOOL_NAMES.has(tool.name)) && (profile.board === true || !BOARD_TOOL_NAMES.has(tool.name)) &&
     (profile.imageGeneration === true || !IMAGE_TOOL_NAMES.has(tool.name)) && (profile.videoGeneration === true || !VIDEO_TOOL_NAMES.has(tool.name)) && (profile.appHosting === true || !HOSTING_TOOL_NAMES.has(tool.name)) &&

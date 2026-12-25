@@ -82,7 +82,6 @@ import { useChatFindRequests, useChatFindShortcut } from "@/lib/chat-find";
 import { CitationSelectionToolbar, SentCitations } from "./CitationUI";
 import { SpeakButton, speakReady } from "./SpeakButton";
 import { CallOverlay } from "./CallView";
-import { PersonalPlans } from "./PersonalPlans";
 import { LiveCallBar } from "./LiveCallBar";
 import { BotExchangeLine } from "./BotExchangeLine";
 import { LiveCallChip } from "./LiveCallPill";
@@ -979,14 +978,6 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       {skillBurger && <SkillBurgerSlot botId={bot.id} threadId={bot.threadId} busy={Boolean(bot.busy)} canWrite={mayWrite} messages={messages} liveTools={liveTools} transcriptKey={transcriptKey} />}
       {showJumpToLatest && <div className="relative"><JumpToLatestButton onClick={jumpToLatest} className="pointer-events-auto bottom-2" /></div>}
       {atLatest && <BotExchangeLine />}<UpgradeCardSlot bot={bot} messages={messages} show={atLatest} />{canWrite !== false && <CloudSignInLine bot={bot} />}
-      {state.config?.personalPlans && mayWrite && !inForkPanel && !isPlaceId(bot.id) && (
-        <PersonalPlans key={bot.id} botId={bot.id} busy={Boolean(bot.busy)}
-          onAsk={text => dispatch({ type: "send", botId: bot.id, threadId: bot.threadId, text })}
-          onOpen={id => {
-            const contact = store.state().bots.find(b => b.id === id);
-            if (contact) openBot(dispatch, contact, showThreads);
-          }} />
-      )}
       <LiveCallBar bot={bot} /><CallOverlay bot={bot} />
       {canWrite === false ? (
         <NewConversationInstead bot={bot} onNew={() => dispatch({ type: "newTask", botId: bot.id })} />

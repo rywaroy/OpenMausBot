@@ -1,39 +1,25 @@
-# Company agents on a self-hosted server
+# Personal capabilities and company services
 
-An employee keeps their default MausBot (the Personal Agent) on their computer.
-In a private conversation started by the employee, `list_bots` also fetches the
-company directory. The Personal Agent can ask one of those bots a text question
-with `coordinate_bots`. The answer resumes the original conversation. Service discovery
-runs when the linked sidebar loads, when you open Company services or when
-the agent calls `list_bots`. The sidebar lists colleagues, published services
-and private assistants separately. Select a service to hand a request to your
-Personal Agent, or select a colleague to send a message or invitation.
+Use the regular Personal Agent conversation. Ask “What did Ming submit in
+today’s report?” or “When are Ming and I both free tomorrow afternoon?”
+The sidebar shows the capabilities available to the current owner. Selecting
+a name starts a draft in the same composer. No separate inbox is required.
 
-## Use the app on one computer
+The Personal Agent uses `list_bots` for discovery. Public company agents
+receive a standalone question via `coordinate_bots`. For another employee’s
+data, the caller invokes `use_capability` on that person’s Personal Agent.
+The target checks the authenticated reader, chooses an authorized private
+specialist, extracts arguments from the MCP schema and runs the read-only
+tool. The specialist answers from the result. Neither the target's chat
+history nor private assistant IDs are sent to the caller.
 
-Open **Collaboration** above the message composer in an owner chat.
-**My agents** shows the engine and model selected for each existing conversation.
-**Open chat** goes to the agent. **Delegate** sends your request in the current
-chat and asks the current model to use the normal `list_bots` and
-`coordinate_bots` tools. Which tools run and how long a reply takes depend on
-the selected engine and its permissions.
-
-**Message** and **Invite** write to a collaboration inbox. The owner can open
-the other local agent's chat, then its inbox, to reply or propose a time.
-All local agents belong to the same owner. To contact a colleague, connect
-the company directory below. **Ask in this chat** passes the displayed
-conversation to the current agent for help writing a response.
-
-For a model-assisted invitation, ask in chat to arrange lunch with a named
-contact and give a date and time. The `plan_meeting` tool looks up contacts
-and prepares one draft per agent in memory. Review the draft in **Collaboration**,
-then send it or discard it. You can also enter up to four times manually.
-The recipient proposes a time, then the other party confirms or suggests
-another one. Confirmation puts a shared event on both OpenMausBot calendars.
-A reschedule keeps the previous time until both sides agree. Cancelling
-removes the shared event. Private events and conflicting times are checked
-on the computer where they are entered. These calendars are internal to
-OpenMausBot. External calendar integrations have their own tools.
+- `read` returns the authorized answer. Other employees see only submitted
+  reports and free slots when those capabilities are shared with them.
+- `match` compares compatible options on both computers without writing.
+- `propose` requests each owner's approval of the same matching option in
+  their own conversation. Answer the prompt with “确认” or “拒绝” (or “yes”
+  or “no”). Both approvals are required before either side applies the action.
+  The computers must be running to receive requests and apply decisions.
 
 ## Connect employees
 
@@ -55,16 +41,42 @@ the data directory of their personal app. Restart the app after signing in.
 node scripts/company-login.ts https://agents.example.com ada@example.com --people
 ```
 
-This connects the default personal agent's inbox and contact picker to
-the company server. The other local agents retain local inboxes. The
-default agent's local conversations stay on disk while the company inbox
-is selected. Members can see names and email addresses in the directory.
-The server stores shared messages and meeting details in
-`company-conversations.json`. Only the participants can read a conversation
-through the API. Server administrators with filesystem access can read it.
-Private event records stay on the employee computer. The active chat checks
-for pending requests once per minute while visible. Refresh the inbox for
-changes. Signing in without `--people` grants service access only.
+Omitting `--people` grants only company services. In each employee's data
+directory, publish selected read-only MCP tools in `personal-capabilities.json`.
+Use the *local* specialist ID and explicitly name the allowed readers.
+
+```json
+[
+  {
+    "botId": "local-specialist-id",
+    "server": "personal-reports",
+    "tool": "published_report",
+    "description": "Read a submitted daily report by date",
+    "readers": ["ada@example.com"]
+  }
+]
+```
+
+Mount the server on the specialist and allow the tool in its scope. Both
+stdio and remote MCP servers are supported. The tool must advertise
+`readOnlyHint: true` and return only data safe for every listed reader.
+The reader grants cover the whole tool. Give the owner separate tools
+for publishing content. Adding another read capability needs no form or
+changes to the caller. Custom ACP profiles should set `config.textOnlyCli`
+to a dedicated command with native tools disabled for background lookups.
+
+For joint decisions, a capability on each computer must use the same tool
+name and arguments, return `structuredContent.options` containing matching
+`key` and `label` strings, and specify a local `commit` tool. Show all
+material details in the label. The commit receives the original arguments,
+the selected `option` and an idempotency key `id`. The local calendar MCP
+exposes its commit only for approved execution.
+
+The company server relays requests and results. Operators can access
+relayed data. Read requests and replies expire from memory after one minute.
+Joint proposals and approvals persist in `company-decisions.json`.
+The personal servers poll every three seconds without model calls while
+idle. Each keeps its own calendar and submitted reports on disk.
 
 ## Run three DSH workspaces locally
 
@@ -90,15 +102,26 @@ provisioning command selects DSH and disables other configured instances.
 
    ```sh
    node scripts/company-login.ts http://127.0.0.1:8899 ada@example.com --people
-   node scripts/company-workspace.ts personal 我
+   node scripts/company-workspace.ts personal 我 ming@example.com
    OMB_DATA_DIR="$OMB_COMPANY_DIR/ming" node scripts/company-login.ts http://127.0.0.1:8899 ming@example.com --people
-   OMB_DATA_DIR="$OMB_COMPANY_DIR/ming" node scripts/company-workspace.ts personal 小明
+   OMB_DATA_DIR="$OMB_COMPANY_DIR/ming" node scripts/company-workspace.ts personal 小明 ada@example.com
    ```
 
 3. Stop the temporary company process and run `node scripts/company-local.ts`.
    Open port 8799 for your workspace, 8999 for Ming and 8899 for the company.
    These loopback instances share an OS account. Use separate machines and
    authenticated server access for independent users.
+
+Arguments following the owner name are the permitted readers. Omitting
+them leaves the grants empty. To upgrade the original DSH workspace layout,
+stop the instance and append `--upgrade` to the personal provisioning
+command. This replaces the example publications, Personal Agent instructions
+and DSH tool patch. Back up any custom settings first.
+
+Submit a report to the local 日报助手 by saying “提交今天的日报：完成了库存核对”.
+From the other workspace ask the Personal Agent for that day's report.
+The sample stores submitted reports in `published-reports.json`, keyed by
+date. A new submission for the same date replaces that entry.
 
 The launcher also runs the travel MCP server on loopback port 8910.
 Weather uses Open-Meteo. Flight search produces a Ctrip link for checking

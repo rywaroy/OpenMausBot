@@ -13,7 +13,8 @@ const engine = cfg.instances.dshNewApi;
 if (engine?.driver !== "customAcp") throw new Error("Configure the dshNewApi instance before provisioning.");
 const modelSelection = { instanceId: "dshNewApi", model: "agent-default" };
 const store = new Store(() => modelSelection, undefined, () => "customAcp", "zh");
-if (!store.needsSeed()) throw new Error("Provisioning requires an empty workspace.");
+const upgrade = role === "personal" && process.argv.includes("--upgrade");
+if (!upgrade && !store.needsSeed()) throw new Error("Provisioning requires an empty workspace.");
 cfg.language = "zh";
 cfg.defaultModelSelection = modelSelection;
 for (const [id, instance] of Object.entries(cfg.instances)) (instance as { enabled: boolean }).enabled = id === modelSelection.instanceId;
@@ -22,15 +23,15 @@ const create = (name: string, description: string, soul: string) => store.create
   name, description, soul, modelSelection, ...(role === "company" && { visibility: "everyone" as const }),
 }, { seedMessages: false });
 
+const patch = join(dir, "dsh-services.yml");
+const disabled = ["plugin-manager", "bash", "pwsh", "fs", "fs-search", "jobs", "agent-team", "subagent-control", "subagent", "subagent-fork", "workflow", "web", "skill", "working-directory"];
+writeFileSync(patch, disabled.map(name => "- id: tool-" + name + "\n  disabled: true\n").join(""), { mode: 0o600 });
 if (role === "company") {
   const desk = create("企业服务台", "企业公共 Agent 使用说明", "指导同事从个人工作区联系翻译、天气、机票 Agent。介绍服务范围，提醒同事在个人工作区提交请求。");
   store.patchBot(desk.id, { defaultBot: {}, welcomed: true, mcpServers: [] });
   store.setChiefOfStaff(desk.id);
   const tools = "company-travel";
   cfg.mcpServers[tools] = { type: "http", url: "http://127.0.0.1:" + (process.env.OMB_COMPANY_TOOLS_PORT ?? 8910) + "/mcp", enabled: true, headers: {} };
-  const patch = join(dir, "dsh-services.yml");
-  const disabled = ["plugin-manager", "bash", "pwsh", "fs", "fs-search", "jobs", "agent-team", "subagent-control", "subagent", "subagent-fork", "workflow", "web", "skill", "working-directory"];
-  writeFileSync(patch, disabled.map(name => "- id: tool-" + name + "\n  disabled: true\n").join(""), { mode: 0o600 });
   engine.config.cli += ' --patch "' + patch + '"';
   const services = [
     { name: "翻译 Agent", description: "多语翻译与商务润色", soul: "根据用户指定的目标语言翻译。保留专有名词、数字和格式。只输出译文，除非用户要求解释。" },
@@ -48,13 +49,26 @@ if (role === "company") {
 } else {
   const name = process.argv[3];
   if (!name || !existsSync(join(dir, "company-link.json"))) throw new Error("Supply the owner's name and configure company-link.json with people enabled.");
-  const docs = create("文档助手", "在本机撰写和整理 Markdown 文档", "在自己的工作区编写、保存 Markdown 文档，交付文件时附上文件。飞书发布需要另行连接账号，仅在实际发布成功后返回文档链接。");
-  const calendar = create("日历助手", "查询我的空闲时间", "用 busy_times 查询本人的 OpenMausBot 日历。按本地时间报告空闲时段，只向同事分享用户明确选择的候选时间。");
-  const me = create(name + "的个人 Agent", "处理日常工作、联系同事和调用企业服务", "你是本人的个人助手。日常对话直接回答。遇到翻译、天气、机票等需求先用 list_bots 发现企业服务，再用 coordinate_bots 委派。写文档和查询自己的空闲时间优先委派给对应私有助手。与同事约饭或开会用 plan_meeting 查询联系人并准备草稿，等本人审核。");
+  engine.config.textOnlyCli = engine.config.cli + ' --patch "' + patch + '"';
+  const docs = upgrade ? store.bots.find(b => b.name === "文档助手")! : create("文档助手", "在本机撰写和整理 Markdown 文档", "在自己的工作区编写、保存 Markdown 文档，交付文件时附上文件。");
+  const calendar = upgrade ? store.bots.find(b => b.name === "日历助手")! : create("日历助手", "查询我的空闲时间", "用 busy_times 查询本人的 OpenMausBot 日历。按本地时间报告空闲时段。");
+  const report = store.bots.find(b => b.name === "日报助手") ?? create("日报助手", "提交与查询已共享的工作日报", "用户明确要求提交或发布日报时才用 publish_report。查询已提交日报用 published_report。按本地日期操作，未提交时如实说明。");
+  const soul = "日常问题直接回答。先确定数据属于谁。只要涉及其他人的数据，即使本机有同类助手也只调用 use_capability，target 用该同事的 remote-person 标识，缺少标识时用 list_bots 查找。只查询时用 read，查共同选项用 match，明确安排才用 propose，无需用户填表或联系对方。企业服务用 coordinate_bots，自己的日历、日报、文档交给对应私有助手。";
+  const me = upgrade ? store.bots.find(b => b.defaultBot)! : create(name + "的个人 Agent", "处理日常工作，调用同事授权的能力和企业服务", soul);
+  store.patchBot(me.id, { soul, description: "处理日常工作，调用同事授权的能力和企业服务" });
+  store.patchBot(report.id, { description: "仅管理本人提交的工作日报", mcpServers: ["personal-reports"] });
+  cfg.mcpServers["personal-reports"] = {
+    command: process.execPath, args: [fileURLToPath(new URL("./personal-reports.ts", import.meta.url)), dir], env: {}, bot: report.id, enabled: true,
+  };
+  const readers = process.argv.slice(4).filter(arg => arg !== "--upgrade");
+  writeFileAtomic(join(dir, "personal-capabilities.json"), JSON.stringify([
+    { readers, botId: calendar.id, server: "personal-calendar", tool: "free_times", description: "查询空闲时间或协商共同时间", commit: "save_time" },
+    { readers, botId: report.id, server: "personal-reports", tool: "published_report", description: "查询已提交的工作日报" },
+  ], null, 2), { mode: 0o600 });
   store.patchBot(me.id, { defaultBot: {}, welcomed: true, mcpServers: [] });
   store.setChiefOfStaff(me.id);
   store.patchBot(docs.id, { mcpServers: [] });
-  store.patchBot(calendar.id, { mcpServers: ["personal-calendar"] });
+  store.patchBot(calendar.id, { description: "查询本人日历中的空闲时间", mcpServers: ["personal-calendar"] });
   cfg.mcpServers["personal-calendar"] = {
     command: process.execPath, args: [fileURLToPath(new URL("./personal-calendar.ts", import.meta.url)), dir, me.id], env: {}, bot: calendar.id, enabled: true,
   };

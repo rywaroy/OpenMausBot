@@ -1,5 +1,7 @@
 import { groupDisplayName } from "@/lib/group-name";
-import { PersonalPlans } from "./PersonalPlans";
+import { CapabilityDirectory } from "./CapabilityDirectory";
+import { newChatThreadId } from "@/state/new-chat";
+import { startComposerDraft } from "@/lib/drafts";
 import { OrganizationIdentity } from "./OrganizationIdentity";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch } from "react";
 import { createPortal } from "react-dom";
@@ -1314,16 +1316,14 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
               <BotListItem {...botRow(unsectionedChief)} />
             </div>
           ))}
-          {personal && !q && density !== "icons" && <PersonalPlans key={personal.id} directory botId={personal.id} busy={!!personal.busy}
-            onOpen={id => {
-              const bot = state.bots.find(b => b.id === id);
-              if (bot) openBot(dispatch, bot, showThreads);
+          {personal && !q && density !== "icons" && <CapabilityDirectory key={personal.id} botId={personal.id}
+            start={prompt => {
+              const fresh = state.newChat?.botId === personal.id;
+              if (!fresh) openBot(dispatch, personal, showThreads);
+              const threadId = fresh ? newChatThreadId(personal.id) : personal.threadId;
+              startComposerDraft(`bot:${personal.id}:${threadId}`, prompt, []);
               if (phone) onClose();
-            }}
-            onAsk={text => {
-              openBot(dispatch, personal, showThreads);
-              dispatch({ type: "send", botId: personal.id, threadId: personal.threadId, text });
-              if (phone) onClose();
+              requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('main [data-tour="composer"] textarea')?.focus());
             }} />}
           {advanced && !q && density !== "icons" && <SidebarRecentConversations bots={sideLists.bots} groups={sideLists.groups} routineRuns={state.routineRuns} viewerEmail={viewerEmail} welcoming={welcoming} selectedId={state.activeView === "chat" && state.newChat?.botId !== state.selectedId ? state.selectedId : null} onOpen={(target) => { if (openThread(dispatch, target, state, showThreads, phone ? "reveal" : "preserve") && phone) onClose(); }} />}{placeList && <PlaceListTop list={placeList} simple={simple} dispatch={dispatch} />}
           <SidebarFold open={placeList?.ownShown ?? true} className="flex flex-col gap-0.5">

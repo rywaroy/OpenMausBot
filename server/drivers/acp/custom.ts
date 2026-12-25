@@ -41,7 +41,8 @@ export const CustomAcpDriver: typeof base = {
   decodeConfig(raw) {
     const decoded = base.decodeConfig(raw);
     if (!decoded.cli.trim()) throw new Error(CONFIGURE_HINT);
-    const { steer, versionCommand } = raw as Record<string, unknown>;
+    const { steer, versionCommand, textOnlyCli } = raw as Record<string, unknown>;
+    if (typeof textOnlyCli === "string" && textOnlyCli.trim()) decoded.textOnlyCli = textOnlyCli;
     if (versionCommand !== undefined) {
       if (typeof versionCommand !== "string" || !versionCommand.trim()) {
         throw new Error("config.versionCommand must be a nonblank command string.");

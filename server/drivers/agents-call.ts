@@ -325,8 +325,8 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       text: `Outstanding assignments of this conversation (${outstanding.length}):\n${outstanding.map((a) => `- ${assignmentLine(a)}`).join("\n")}\nEach resumes you when it settles; do not wait on them in this turn.${settled}`,
     };
   }
-  if (name === "plan_meeting") {
-    const result = await api("/api/internal/plan-meeting", { method: "POST", body: JSON.stringify(args) });
+  if (name === "use_capability") {
+    const result = await api("/api/internal/use-capability", { method: "POST", body: JSON.stringify(args) });
     return { text: JSON.stringify(result) };
   }
   if (name === "list_bots") {
@@ -344,7 +344,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       return `- ${b.name}${role}${about} [id: ${b.id}, model: ${b.model}${team}${state ? `, ${state}` : ""}]`;
     });
     return {
-      text: `Bots you can reach (every department; you can contact any of them):\n${lines.join("\n")}\n\nUse coordinate_bots for concrete work or, with consult: true, for advice, then end your turn. Busy teammates queue and results resume you automatically.${elsewhere}`,
+      text: `Bots you can reach (every department; you can contact any of them):\n${lines.join("\n")}\n\nFor remote-person ids use use_capability. Use coordinate_bots for concrete work or, with consult: true, for advice, then end your turn. Busy teammates queue and results resume you automatically.${elsewhere}`,
     };
   }
   if (name === "list_rooms") {

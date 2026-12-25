@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Plans, PlanAction } from "../shared/personal-plans.ts";
+import type { Appointment } from "../shared/personal-plans.ts";
+import type { Mailbox, PeerAction } from "./peer-exchange.ts";
 import { z } from "zod";
 
 export const companyOrigin = z.string().url().transform(value => new URL(value)).refine(url =>
@@ -40,17 +41,24 @@ export function connectCompany(config: unknown) {
     if (!response.ok) throw new Error(`Company agent request failed (HTTP ${response.status}).`);
     return response.json();
   }
+  const exchange = people ? async (action?: PeerAction) => await request(AbortSignal.timeout(8000), action, "exchanges") as Mailbox : undefined;
   return {
-    people: people ? async (action?: PlanAction) => await request(AbortSignal.timeout(8000), action, "people") as Plans : undefined,
+    exchange,
+    people: people ? async () => await request(AbortSignal.timeout(8000), undefined, "people") as { items: { booked?: Appointment }[] } : undefined,
     get: (id: string) => peers.get(id),
     async list() {
-      const { agents } = directory.parse(await request(AbortSignal.timeout(5000)));
+      const [raw, contacts] = await Promise.all([request(AbortSignal.timeout(5000)), people ? request(AbortSignal.timeout(5000), undefined, "exchanges?directory") as Promise<Mailbox> : undefined]);
+      const { agents } = directory.parse(raw);
       peers.clear();
-      return agents.map(({ id: botId, name, capabilities }) => {
+      const services = agents.map(({ id: botId, name, capabilities }) => {
         const id = "company-" + botId;
         peers.set(id, { company: true, id, botId, name });
         return { id, name, capabilities };
       });
+      const colleagues = (contacts?.people ?? []).map(({ id, name, capabilities }) => ({
+        id: "person-" + Buffer.from(id).toString("base64url"), name, capabilities,
+      }));
+      return [...services, ...colleagues];
     },
     async query(peer: CompanyPeer, message: string, signal: AbortSignal) {
       const data = await request(AbortSignal.any([signal, AbortSignal.timeout(125_000)]), { botId: peer.botId, message });

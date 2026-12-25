@@ -86,6 +86,8 @@ const isAccountError = (code: ProviderErrorCode | undefined): code is AccountErr
   code !== undefined && ACCOUNT_ERROR_CODES.has(code);
 
 export interface AcpConfig {
+  /** Custom ACP command with native tools disabled for isolated text generation. */
+  textOnlyCli?: string;
   cli: string; fullAuto: boolean; workspace?: string;
   /** Custom ACP only: the complete version probe command, including arguments. */ versionCommand?: string;
   /** Custom ACP only: the agent advertises a `steer` command and answers `/steer <text>` during a turn as Hermes does. */ steer?: boolean;
@@ -1403,7 +1405,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
     /** Memory upkeep's one-shot: a fresh process and session, no MCP servers, an empty folder, every tool/permission refused. */
       const generateMemoryText = async (prompt: string, options: TextGenerationOptions = {}): Promise<string> => {
         if (startupModelRefresh) await startupModelRefresh;
-        const turnConfig: AcpConfig = { ...config, fullAuto: false };
+        const turnConfig: AcpConfig = { ...config, cli: config.textOnlyCli ?? config.cli, fullAuto: false };
         const env = childEnv(turnConfig);
         if (support.requireAuthenticationBeforeSpawn && !(await support.isAuthenticated(env, turnConfig, instanceId, instanceEnvNames(input.environment, env)))) {
           throw new Error(support.loginNote);

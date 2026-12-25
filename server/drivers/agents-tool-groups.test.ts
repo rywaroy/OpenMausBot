@@ -20,7 +20,7 @@ const names = (env: Record<string, string>) => listed(env).map((tool) => tool.na
 /** The catalog's every tool, across the profiles that between them mount all of it. */
 const EVERY_TOOL = new Set([
   ...names(FULLEST),
-  ...names({ OMB_PERSONAL_PLANS: "1" }),
+  ...names({ OMB_PEER_CAPABILITIES: "1" }),
   ...names({ ...FULLEST, OMB_TEAM_PEOPLE: "0", OMB_CLOUD_HOME: "1" }),
   ...names({ ...FULLEST, OMB_BOT_ID: WATCHER_OPTIONS_CARD_BOT_ID }),
 ]);

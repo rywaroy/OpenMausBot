@@ -25,7 +25,7 @@ const result = await signIn("verify", { email, code: code.trim(), companyLink: t
 if ((await result.json() as { companyLink?: boolean }).companyLink !== true) throw new Error("Server does not support company links.");
 const config = { origin, ...(people && { people }), cookie: result.headers.getSetCookie()[0]?.split(";")[0] };
 const link = connectCompany(config);
-if (link.people) await link.people();
+if (link.exchange) await link.exchange();
 const agents = await link.list();
 const dataDir = defaultDataDir();
 mkdirSync(dataDir, { recursive: true });
