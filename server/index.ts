@@ -11479,7 +11479,7 @@ function configStatus() {
   const eventLogMaxBytes = threadEventLogMaxBytes(cfg);
   const eventLogRetentionDays = threadEventLogRetentionDays(cfg);
   return {
-    personalPlans: SELF_HOSTED && !workspaceTeam(),
+    personalPlans: SELF_HOSTED && !workspaceTeam(), companyDirectory: Boolean(company && !workspaceTeam()),
     cloudStarter: cloudPlanTier.starter(), waitingForRoom: engineMemory.waiting(), planTurns: starterCaps.status(), awakeLimit: starterAwake.limit(), pausedBots: starterAwake.paused(), pausedByPerson: botHolds.state(), heldBots: botHolds.heldBots(), ...(routines?.schedulerState().unreadable ? { routinesUnreadable: true } : {}), xai: keyStatus(cfg.xai?.key),
     mistral: keyStatus(cfg.mistral?.key), minimax: keyStatus(cfg.minimax?.key),
     cerebras: keyStatus(cfg.cerebras?.key),

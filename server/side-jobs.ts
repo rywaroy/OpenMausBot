@@ -92,6 +92,7 @@ export interface SideJobsDeps {
 }
 
 interface SideJobContext {
+  textOnlyAcp?: boolean;
   email?: string;
   threadId?: string;
   instance?: SideJobInstance | null;
@@ -332,7 +333,9 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     if (selectedMemory && (!own.openRouter || !own.enabled || !own.generateText)) return null;
     // The review's changes are written with the bot's own skill tools, whoever read the conversation.
     if (job === "skill-review" && own.adapter.capabilities.agentsMcp !== true) return null;
-    const call = ownCall(job, own);
+    const call = job === "company" && at.textOnlyAcp && (own.driverKind === "customAcp" || own.driverKind === "deepseekAgent")
+      ? own.generateMemoryText?.bind(own)
+      : ownCall(job, own);
     if (job === "company") {
       if (!call) return null;
       return { via: "engine", generateText: booked(job, bot, own, call, { kind: "bot", botId: bot.id, email: at.email }, () => ({ model: selectedModel })) };

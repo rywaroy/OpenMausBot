@@ -4,7 +4,10 @@ An employee keeps their default MausBot (the Personal Agent) on their computer.
 In a private conversation started by the employee, `list_bots` also fetches the
 company directory. The Personal Agent can ask one of those bots a text question
 with `coordinate_bots`. The answer resumes the original conversation. Service discovery
-runs when you open Company services or the agent calls `list_bots`.
+runs when the linked sidebar loads, when you open Company services or when
+the agent calls `list_bots`. The sidebar lists colleagues, published services
+and private assistants separately. Select a service to hand a request to your
+Personal Agent, or select a colleague to send a message or invitation.
 
 ## Use the app on one computer
 
@@ -63,6 +66,46 @@ Private event records stay on the employee computer. The active chat checks
 for pending requests once per minute while visible. Refresh the inbox for
 changes. Signing in without `--people` grants service access only.
 
+## Run three DSH workspaces locally
+
+Use Node 24, install the project dependencies and build the web app with
+`pnpm exec vite build`. Each workspace needs its own `config.json` with a
+working `instances.dshNewApi` custom ACP command and DSH profile. The DSH
+profile selects the model. Provision only empty, stopped workspaces. The
+provisioning command selects DSH and disables other configured instances.
+
+1. Set up [company sign-in](#publish-services) and the [people directory](#connect-employees).
+   Use the same two member addresses in both. Provision the company workspace
+   and start it on port 8899.
+
+   ```sh
+   export OMB_COMPANY_DIR="$HOME/.openmausbot-company"
+   export OMB_DATA_DIR="$HOME/.openmausbot-dev"
+   OMB_DATA_DIR="$OMB_COMPANY_DIR/company" node scripts/company-workspace.ts company
+   OMB_DATA_DIR="$OMB_COMPANY_DIR/company" OMB_PORT=8899 node server/dev-server.ts
+   ```
+
+2. In another shell with the same exports, connect each personal workspace
+   with its own member address. Replace the sample addresses before running.
+
+   ```sh
+   node scripts/company-login.ts http://127.0.0.1:8899 ada@example.com --people
+   node scripts/company-workspace.ts personal 我
+   OMB_DATA_DIR="$OMB_COMPANY_DIR/ming" node scripts/company-login.ts http://127.0.0.1:8899 ming@example.com --people
+   OMB_DATA_DIR="$OMB_COMPANY_DIR/ming" node scripts/company-workspace.ts personal 小明
+   ```
+
+3. Stop the temporary company process and run `node scripts/company-local.ts`.
+   Open port 8799 for your workspace, 8999 for Ming and 8899 for the company.
+   These loopback instances share an OS account. Use separate machines and
+   authenticated server access for independent users.
+
+The launcher also runs the travel MCP server on loopback port 8910.
+Weather uses Open-Meteo. Flight search produces a Ctrip link for checking
+availability and buying tickets. The private document assistant saves local
+Markdown. Each calendar assistant can read busy times from its owner's
+private events and confirmed meetings through a dedicated stdio MCP tool.
+
 ## Verify the integration
 
 From a checkout with dependencies installed and Node 24, run
@@ -87,7 +130,8 @@ removes its own data when it closes.
    For an internal mail relay configure `OMB_SIGNIN_SMTP_URL` and
    `OMB_SIGNIN_SMTP_FROM`. The default email service uses the OpenMausBot control plane.
 3. Create a dedicated bot for each service. Choose a provider with one-shot
-   `generateText` support (Claude or OpenAI Chat), configure its instructions
+   `generateText` support (Claude or OpenAI Chat) or a dedicated text-only
+   ACP profile as described below. Configure its instructions
    and member visibility, and get its ID from `openmausbot bots`.
 4. Save an array in `company-services.json` under the server's `OMB_DATA_DIR`
    (default `~/.openmausbot`). Replace the sample IDs with the bot IDs.
@@ -109,14 +153,22 @@ removes its own data when it closes.
 Each directory read and query checks the file and the bot's current visibility.
 Remove an entry to unpublish it. Personal, hidden and linked bots are excluded.
 A service runs a fresh text generation using the bot's instructions and model.
-It has no chat history, agent tools or files. The server books usage against
+OpenMausBot passes no chat history, agent tools or files. The server books usage against
 the bot and caller email. The question and reply stay out of the bot's shared
 chat. Model and MCP providers receive the inputs required for their calls.
+
+For a custom ACP or DeepSeek Agent service, set `"textOnlyAcp": true` on the
+service entry. Use a dedicated CLI profile with built-in tools disabled.
+The flag enables one-shot requests, and the CLI controls its own local access.
+The DSH company provisioning command writes a tool restriction patch for that
+instance. Check the patch against the installed CLI before sharing a service.
 
 For `lookup`, enable the named HTTP or SSE MCP server on the published bot
 and allow that tool in the bot's tool scope. The tool must advertise
 `annotations.readOnlyHint: true`, accept `{"query": "employee question"}` and
-return text. The host runs that tool once before generation. Use a trusted
+return text. An optional `lookup.queryInstruction` asks the service model to
+extract the search string first, for example a city name. This adds one
+model call. The host runs the tool once before the final reply. Use a trusted
 MCP service with a read-only account limited to data every viewer may access.
 The MCP call uses the bot's connection, so it shares that account's data access.
 

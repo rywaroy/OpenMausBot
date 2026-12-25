@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { CalendarClock, Plus, RefreshCw, X } from "lucide-react";
+import { Building2, CalendarClock, ChevronRight, CircleUserRound, Plus, RefreshCw, Send, Users, X } from "lucide-react";
 import { api } from "@/state/api";
 import { currentTaskBot } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
@@ -12,11 +12,12 @@ const button = "ui-button ui-button-sm";
 const primary = button + " ui-button-primary";
 const input = "w-full rounded-lg border border-hairline bg-panel px-3 py-2 text-sm text-ink";
 const box = "rounded-xl border border-hairline bg-card p-4 space-y-3";
-const tabs = ["agents", "inbox", "invite", "message", "calendar", "services"] as const;
+const tabs = ["agents", "people", "services", "inbox", "invite", "message", "calendar"] as const;
 type Tab = typeof tabs[number];
 type Action = PlanAction | { kind: "discard" } | { kind: "remove"; id: string } | { kind: "block"; title: string; slot: Appointment };
 type Service = { id: string; name: string; capabilities: string[] };
-type Props = { botId: string; busy: boolean; onOpen: (id: string) => void; onAsk: (text: string) => void };
+type Directory = { people: Agenda["people"]; services: Service[]; pending: number };
+type Props = { directory?: boolean; botId: string; busy: boolean; onOpen: (id: string) => void; onAsk: (text: string) => void };
 
 function nextSlot(): Appointment {
   const date = new Date();
@@ -43,6 +44,7 @@ function Slot({ slot, update }: { slot: Appointment; update: (s: Appointment) =>
 
 function AgentList({ botId, onOpen, onAsk }: Omit<Props, "busy">) {
   const bots = useStoreSelector(s => s.bots);
+  const instances = useStoreSelector(s => s.instances);
   const [id, setId] = useState("");
   const [question, setQuestion] = useState("");
   return <div className="space-y-2">
@@ -53,7 +55,8 @@ function AgentList({ botId, onOpen, onAsk }: Omit<Props, "busy">) {
         <div className="flex flex-wrap items-center gap-2">
           <div className="min-w-0 grow">
             <strong>{bot.name}</strong>
-            <div className="break-words text-xs text-ink-secondary">{bot.modelSelection.instanceId} · {bot.modelSelection.model}</div>
+            {bot.description && <p className="text-xs text-ink-secondary">{bot.description}</p>}
+            <div className="break-words text-xs text-ink-secondary">{instances.find(i => i.instanceId === bot.modelSelection.instanceId)?.displayName}{bot.modelSelection.model !== "agent-default" && " · " + bot.modelSelection.model}</div>
           </div>
           {bot.id === botId ? <span className="text-xs">{t("plans.current")}</span> : <>
             <button className={button} onClick={() => onOpen(bot.id)}>{t("plans.chatWith")}</button>
@@ -62,9 +65,8 @@ function AgentList({ botId, onOpen, onAsk }: Omit<Props, "busy">) {
         </div>
         {id === bot.id && <form onSubmit={e => {
           e.preventDefault();
-          onAsk(t("plans.request", { name: bot.name, id, text: question }));
+          onAsk(t("plans.request", { name: bot.name, text: question }));
         }} className="space-y-2">
-          {bot.description && <p className="text-ink-secondary">{bot.description}</p>}
           <textarea aria-label={t("plans.delegate")} className={input} placeholder={t("plans.work")} value={question} onChange={e => setQuestion(e.target.value)} />
           <button className={primary} disabled={!question.trim()}>{t("plans.query")}</button>
         </form>}
@@ -124,9 +126,15 @@ function Conversation({ data, item, save, open, ask }: {
   </article>;
 }
 
-export function PersonalPlans({ botId, busy, onOpen, onAsk }: Props) {
+export function PersonalPlans({ botId, busy, onOpen, onAsk, directory = false }: Props) {
   const path = "/api/bots/" + botId + "/personal-plans";
   const dialog = useRef<HTMLDialogElement>(null);
+  const engine = useStoreSelector(s => {
+    const bot = s.bots.find(b => b.id === botId);
+    if (!bot) return;
+    const chosen = currentTaskBot(bot).modelSelection;
+    return s.instances.find(i => i.instanceId === chosen.instanceId)?.displayName;
+  });
   const [owner, setOwner] = useState(false);
   const [summary, setSummary] = useState({ pending: 0, draft: false });
   const [opened, setOpened] = useState(false);
@@ -137,6 +145,9 @@ export function PersonalPlans({ botId, busy, onOpen, onAsk }: Props) {
   const [text, setText] = useState("");
   const [slots, setSlots] = useState(() => [nextSlot()]);
   const [services, setServices] = useState<Service[]>();
+  const [roster, setRoster] = useState<Directory>();
+  const [selected, setSelected] = useState("");
+  const [offline, setOffline] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   useEffect(() => {
@@ -145,19 +156,25 @@ export function PersonalPlans({ botId, busy, onOpen, onAsk }: Props) {
       const session = await readSessionState();
       if (!active || !isOwnerOrAdmin(session)) return;
       setOwner(true);
+      if (directory) {
+        const result = await api<Directory>(path + "?directory", { background: true });
+        if (active) { setRoster(result); setOffline(false); }
+        return;
+      }
       const status = await api<typeof summary>(path + "?summary", { background: true });
       if (active) setSummary(status);
     };
-    const update = () => { if (!document.hidden) void refresh().catch(e => { if (active) setError(e.message); }); };
+    const update = () => { if (!document.hidden) void refresh().catch(e => { if (active) { setOffline(true); setError(e.message); } }); };
     update();
     const interval = window.setInterval(update, 60000);
     return () => { active = false; window.clearInterval(interval); };
-  }, [busy, path]);
+  }, [busy, path, directory]);
 
   function select(next: Tab, draft?: Agenda["draft"]) {
     setTab(next);
+    setSelected("");
     setError("");
-    setTo(draft?.to ?? "");
+    setTo(draft?.to ?? (tab === "people" ? selected : ""));
     setTitle(draft?.title ?? "");
     setSlots([draft?.slot ?? nextSlot()]);
     setText("");
@@ -187,18 +204,48 @@ export function PersonalPlans({ botId, busy, onOpen, onAsk }: Props) {
   const close = () => dialog.current?.close();
   const ask = (message: string) => { close(); onAsk(message); };
   if (!owner) return null;
+  function show(next: Tab, id = "") {
+    dialog.current!.showModal();
+    setOpened(true);
+    select(next);
+    setSelected(id);
+    void load(undefined, !directory);
+  }
   const calendar = data && [...data.privateEntries, ...data.items.flatMap(p => p.booked ? [{ ...p.booked, title: p.title, id: p.id }] : [])].sort((a, b) => a.start - b.start);
   return <>
-    <div className="pointer-events-auto mb-1 flex w-fit">
-      <button type="button" className="flex items-center gap-1.5 rounded-full px-3 py-1 text-xs text-ink-secondary hover:bg-control hover:text-ink" onClick={() => {
-        dialog.current!.showModal();
-        setOpened(true);
-        select("agents");
-        void load(undefined, true);
-      }}><CalendarClock size={15} />{t("plans.open")}
+    {directory ? <div className="mx-1 space-y-2">
+      <button className="flex w-full items-center gap-2 rounded-lg p-2 text-sm hover:bg-control" onClick={() => show("inbox")}>
+        <CalendarClock size={16} />{t("plans.inbox")}
+        {!!roster?.pending && <strong className="rounded-full bg-ink px-2 text-xs text-panel">{roster.pending}</strong>}
+        <ChevronRight size={14} className="ms-auto text-ink-secondary" />
+      </button>
+      {offline && <p className="px-2 text-xs text-ink-secondary">{t("plans.offline")}</p>}
+      {roster && <>
+        {roster.people.length > 0 && <section>
+          <button className="flex w-full items-center gap-2 px-2 py-1.5 text-xs font-medium text-ink-secondary" onClick={() => show("people")}>
+            <Users size={14} />{t("plans.people")}<span className="ms-auto">{roster.people.length}</span>
+          </button>
+          {roster.people.map(person => <button key={person.id} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-sm hover:bg-control" onClick={() => show("people", person.id)}>
+            <CircleUserRound size={17} /><span className="truncate">{person.name}</span><ChevronRight size={14} className="ms-auto text-ink-secondary" />
+          </button>)}
+        </section>}
+        <section>
+          <button className="flex w-full items-center gap-2 px-2 py-1.5 text-xs font-medium text-ink-secondary" onClick={() => show("services")}>
+            <Building2 size={14} />{t("plans.services")}<span className="ms-auto">{roster.services.length}</span>
+          </button>
+          {roster.services.map(service => <button key={service.id} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start hover:bg-control" onClick={() => show("services", service.id)}>
+            <span className="min-w-0 grow"><span className="block truncate text-sm">{service.name}</span>
+              <span className="block truncate text-xs text-ink-secondary">{service.capabilities[0]}</span></span>
+            <ChevronRight size={14} className="shrink-0 text-ink-secondary" />
+          </button>)}
+        </section>
+        <div className="pt-2 ps-2 text-xs text-ink-secondary">{t("plans.privateAgents")}</div>
+      </>}
+    </div> : <div className="pointer-events-auto mb-1 flex w-fit">
+      <button type="button" className="flex items-center gap-1.5 rounded-full px-3 py-1 text-xs text-ink-secondary hover:bg-control hover:text-ink" onClick={() => show("agents")}><CalendarClock size={15} />{t("plans.open")}{engine && <span className="text-ink-tertiary">· {engine}</span>}
         {summary.draft ? <strong>{t("plans.draft")}</strong> : !!summary.pending && <strong>{summary.pending}</strong>}
       </button>
-    </div>
+    </div>}
     {createPortal(<dialog onClose={() => setOpened(false)} ref={dialog} aria-label={t("plans.open")} className="m-auto max-h-[85dvh] w-[min(94vw,38rem)] rounded-2xl border border-hairline bg-panel text-sm text-ink shadow-xl backdrop:bg-black/30">
       <header className="sticky top-0 z-10 space-y-3 bg-panel p-4">
         <div className="flex items-center gap-2">
@@ -207,12 +254,24 @@ export function PersonalPlans({ botId, busy, onOpen, onAsk }: Props) {
           <button className={button} aria-label={t("plans.close")} onClick={close}><X size={16} /></button>
         </div>
         {data && <p className="text-xs text-ink-secondary">{t(data.remote ? "plans.remote" : "plans.local")}</p>}
-        <nav className="flex flex-wrap gap-1">{tabs.filter(k => k !== "services" || data?.company).map(k =>
+        <nav className="flex flex-wrap gap-1">{tabs.filter(k => (k !== "services" || data?.company) && (k !== "people" || data?.remote)).map(k =>
           <button key={k} aria-pressed={tab === k} className={tab === k ? primary : button} onClick={() => select(k, k === "invite" ? data?.draft : undefined)}>{t(`plans.${k}`)}</button>)}</nav>
         {error && <p role="alert" className="text-danger">{error}</p>}
       </header>
       {opened && tab === "agents" && <div className="px-4 pb-4"><AgentList botId={botId} onOpen={id => { close(); onOpen(id); }} onAsk={ask} /></div>}
       {data && tab !== "agents" && <fieldset disabled={saving} className="min-w-0 space-y-3 px-4 pb-4">
+        {tab === "people" && data.people.filter(p => !selected || selected === p.id).map(p => <article key={p.id} className={box}>
+          <div className="flex items-center gap-3">
+            <CircleUserRound size={25} />
+            <div><h3 className="font-semibold">{t("plans.person", { name: p.name })}</h3><p className="text-xs text-ink-secondary">{p.id}</p></div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button className={primary} onClick={() => { select("invite"); setTo(p.id); }}><CalendarClock size={15} />{t("plans.invite")}</button>
+            <button className={button} onClick={() => { select("message"); setTo(p.id); }}><Send size={15} />{t("plans.message")}</button>
+          </div>
+          {data.items.filter(item => item.from === p.id || item.to === p.id).map(item =>
+            <Conversation key={item.id + item.history.length} data={data} item={item} save={load} ask={ask} open={onOpen} />)}
+        </article>)}
         {tab === "inbox" && (data.items.length ? data.items.map(item =>
           <Conversation key={item.id + item.history.length} data={data} item={item} save={load} ask={ask} open={id => { close(); onOpen(id); }} />)
           : <p className={box}>{t("plans.empty")}</p>)}
@@ -226,13 +285,13 @@ export function PersonalPlans({ botId, busy, onOpen, onAsk }: Props) {
         </>}
         {tab === "services" && <>
           {services?.length === 0 && <p>{t("plans.noServices")}</p>}
-          {services?.map(service => <form key={service.id} className={box} onSubmit={e => {
+          {services?.filter(service => !selected || selected === service.id).map(service => <form key={service.id} className={box} onSubmit={e => {
             e.preventDefault();
-            ask(t("plans.consult", { id: "remote-" + service.id, name: service.name, text: String(new FormData(e.currentTarget).get("question")) }));
+            ask(t("plans.consult", { name: service.name, text: String(new FormData(e.currentTarget).get("question")) }));
           }}>
             <strong>{service.name}</strong><p>{service.capabilities.join(" · ")}</p>
-            <textarea name="question" className={input} required aria-label={service.name} />
-            <button className={primary}>{t("plans.query")}</button>
+            <textarea name="question" className={input} required rows={4} placeholder={t("plans.servicePrompt", { name: service.name })} aria-label={service.name} />
+            <button className={primary}><Send size={14} />{t("plans.askService")}</button>
           </form>)}
         </>}
         {(tab === "invite" || tab === "message" || tab === "calendar") && <form className={box} onSubmit={e => {

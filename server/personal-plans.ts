@@ -146,6 +146,13 @@ export function createPersonalPlans(deps: {
     const bot = match[1]!;
     if (!deps.single() || !auth.scopes.includes("admin") || !deps.local().some(p => p.id === bot)) return json(res, 403, { error: "Owner only." });
     const remote = remoteFor(bot);
+    if (method === "GET" && url.searchParams.has("directory") && company && deps.personal(bot)) {
+      const [services, contacts] = await Promise.all([company.list(), company.people?.()]);
+      return json(res, 200, {
+        services, people: contacts?.people ?? [],
+        pending: contacts?.items.filter(item => item.next === contacts.self.id).length ?? 0,
+      });
+    }
     if (method === "GET" && url.searchParams.has("summary")) {
       const { self, items } = await read(bot);
       const pending = items.filter(item => item.next === self.id).length;

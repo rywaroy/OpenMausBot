@@ -1,4 +1,4 @@
-import { CalendarClock, Mail, Monitor, Search, type LucideIcon } from "lucide-react";
+import { Building2, CalendarClock, FileText, Mail, Monitor, Search, Users, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, type MouseEvent, type RefObject } from "react";
 
 import { botButtonTone } from "@/lib/bot-button";
@@ -55,14 +55,14 @@ function useComposerCall(head: RefObject<HTMLDivElement | null>, threadId: strin
   }, [head, threadId, color]);
 }
 
-export function ChatWelcomeHead({ bot }: { bot: Bot }) {
+export function ChatWelcomeHead({ bot, company }: { bot: Bot; company?: boolean }) {
   const head = useRef<HTMLDivElement>(null);
   useComposerCall(head, bot.threadId, bot.color);
   return (
     <div ref={head} data-chat-welcome-head className="flex flex-col items-center gap-3 px-4 pb-6 text-center">
       <BotAvatar bot={bot} state="idle" size={64} motion="none" motionKey={0} />
-      <h2 className="mt-1 text-balance text-[28px] font-semibold leading-[34px] tracking-[-0.01em] text-ink">{t("chat.welcome.heading")}</h2>
-      <p className="text-pretty text-[14px] text-ink-secondary">{t("chat.welcome.line", { name: bot.name })}</p>
+      <h2 className="mt-1 text-balance text-[28px] font-semibold leading-[34px] tracking-[-0.01em] text-ink">{company ? bot.name : t("chat.welcome.heading")}</h2>
+      <p className="text-pretty text-[14px] text-ink-secondary">{company ? bot.description : t("chat.welcome.line", { name: bot.name })}</p>
     </div>
   );
 }
@@ -74,22 +74,29 @@ const STARTERS: Starter[] = [
   { id: "catchUp", icon: Mail, title: "chat.welcome.catchUp", hint: "chat.welcome.catchUpHint", start: "chat.welcome.catchUpStart" },
   { id: "automate", icon: CalendarClock, title: "chat.welcome.automate", hint: "chat.welcome.automateHint", start: "chat.welcome.automateStart" },
 ];
+const COLLABORATION: Starter[] = [
+  { id: "invite", icon: Users, title: "plans.meet", hint: "plans.meetHint", start: "plans.meetStart" },
+  { id: "service", icon: Building2, title: "plans.services", hint: "plans.serviceHint", start: "plans.serviceStart" },
+  { id: "time", icon: CalendarClock, title: "plans.check", hint: "plans.checkHint", start: "plans.checkStart" },
+  { id: "draft", icon: FileText, title: "plans.write", hint: "plans.writeHint", start: "plans.writeStart" },
+];
 const startText = (starter: Starter) => `${t(starter.start)} `;
 
 /** Ways to begin, under the message box. A card only writes the start of a request there, for the person to finish
  * and send. The computer card is offered where the bot has a computer to work on. */
-export function ChatWelcomeStarters({ bot, place }: { bot: Bot; place: EffectivePlace }) {
+export function ChatWelcomeStarters({ bot, place, company }: { bot: Bot; place: EffectivePlace; company?: boolean }) {
+  const starters = company && bot.defaultBot ? COLLABORATION : STARTERS;
   const computer = !isPlaceId(bot.id) && (place === "auto" || isComputerPlace(place));
   const start = (event: MouseEvent<HTMLButtonElement>, starter: Starter) => {
     const field = event.currentTarget.closest("main")?.querySelector<HTMLTextAreaElement>('[data-tour="composer"] textarea');
-    startComposerDraft(`bot:${bot.id}:${bot.threadId}`, startText(starter), STARTERS.map(startText));
+    startComposerDraft(`bot:${bot.id}:${bot.threadId}`, startText(starter), starters.map(startText));
     field?.focus();
     requestAnimationFrame(() => field?.setSelectionRange(field.value.length, field.value.length));
   };
   return (
     <div data-chat-welcome-starters className="@container px-4">
       <ul aria-label={t("chat.welcome.starters")} className="grid grid-cols-1 gap-2 @md:grid-cols-2">
-        {STARTERS.filter((starter) => computer || starter.id !== "computer").map((starter) => (
+        {starters.filter((starter) => computer || starter.id !== "computer").map((starter) => (
           <li key={starter.id} className="contents">
             <button type="button" data-starter={starter.id} onClick={(event) => start(event, starter)}
               className="group/starter flex min-w-0 items-center gap-3 rounded-xl bg-ink/[0.04] px-3.5 py-2.5 text-start hover:bg-ink/[0.07]">
