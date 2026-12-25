@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Plans, PlanAction } from "../shared/personal-plans.ts";
 import { z } from "zod";
 
 export const companyOrigin = z.string().url().transform(value => new URL(value)).refine(url =>
@@ -7,7 +8,7 @@ export const companyOrigin = z.string().url().transform(value => new URL(value))
   (url.protocol === "https:" || (url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))),
 "Use a company HTTPS origin or a local HTTP server.").transform(url => url.origin);
 
-const credentials = z.object({ origin: companyOrigin, cookie: z.string().regex(/^[\w-]+=omb_sess_[\w-]+$/) });
+const credentials = z.object({ origin: companyOrigin, people: z.literal(true).optional(), cookie: z.string().regex(/^[\w-]+=omb_sess_[\w-]+$/) });
 const directory = z.object({ agents: z.array(z.object({
   id: z.string().regex(/^[\w-]{1,128}$/), name: z.string(), capabilities: z.array(z.string()),
 })) });
@@ -28,10 +29,10 @@ export function loadCompanyLink(dataDir: string) {
 }
 
 export function connectCompany(config: unknown) {
-  const { origin, cookie } = credentials.parse(config);
+  const { origin, cookie, people } = credentials.parse(config);
   const peers = new Map<string, CompanyPeer>();
-  async function request(signal: AbortSignal, body?: object) {
-    const response = await fetch(origin + "/api/company/agents", {
+  async function request(signal: AbortSignal, body?: object, path = "agents") {
+    const response = await fetch(origin + "/api/company/" + path, {
       method: body ? "POST" : "GET", redirect: "error", signal,
       headers: { origin, cookie, "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -40,6 +41,7 @@ export function connectCompany(config: unknown) {
     return response.json();
   }
   return {
+    people: people ? async (action?: PlanAction) => await request(AbortSignal.timeout(8000), action, "people") as Plans : undefined,
     get: (id: string) => peers.get(id),
     async list() {
       const { agents } = directory.parse(await request(AbortSignal.timeout(5000)));

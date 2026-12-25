@@ -91,7 +91,7 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
   sessions.clearFailures(source);
   const companyLink = !app && body?.companyLink === true;
   const issued = sessions.issue({
-    companyLink: companyLink ? true : undefined,
+    companyLink: companyLink ? (body?.people === true ? "people" : true) : undefined,
     label: label.trim() || labelFromUserAgent(req.headers["user-agent"]), scopes: companyLink ? ["client"] : verified.scopes, userId: verified.userId, email: verified.email,
     ...(app ? { installation: installation as string } : {}),
   });

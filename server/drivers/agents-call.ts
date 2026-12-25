@@ -325,6 +325,10 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       text: `Outstanding assignments of this conversation (${outstanding.length}):\n${outstanding.map((a) => `- ${assignmentLine(a)}`).join("\n")}\nEach resumes you when it settles; do not wait on them in this turn.${settled}`,
     };
   }
+  if (name === "plan_meeting") {
+    const result = await api("/api/internal/plan-meeting", { method: "POST", body: JSON.stringify(args) });
+    return { text: JSON.stringify(result) };
+  }
   if (name === "list_bots") {
     const r = await api(`/api/internal/agents?self=${encodeURIComponent(BOT_ID)}`);
     // `elsewhere`: the person's bots in their other places, which can't be reached from here, so none is "no such bot".

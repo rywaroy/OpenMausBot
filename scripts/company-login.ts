@@ -5,8 +5,9 @@ import { writeFileAtomic } from "../server/atomic.ts";
 import { companyOrigin, connectCompany } from "../server/company-link.ts";
 import { defaultDataDir } from "../server/data-dir.ts";
 
-const [, , server, email] = process.argv;
-if (!server || !email) throw new Error("Usage: node scripts/company-login.ts https://company.example user@example.com");
+const [, , server, email, mode] = process.argv;
+const people = mode === "--people";
+if (!server || !email) throw new Error("Usage: node scripts/company-login.ts https://company.example user@example.com [--people]");
 const origin = companyOrigin.parse(server);
 async function signIn(step: string, body: object) {
   const res = await fetch(origin + "/api/auth/email/" + step, {
@@ -20,10 +21,12 @@ await signIn("start", { email });
 const input = createInterface({ input: process.stdin, output: process.stdout });
 const code = await input.question("Email verification code: ");
 input.close();
-const result = await signIn("verify", { email, code: code.trim(), companyLink: true, label: "Personal Agent" });
+const result = await signIn("verify", { email, code: code.trim(), companyLink: true, people, label: "Personal Agent" });
 if ((await result.json() as { companyLink?: boolean }).companyLink !== true) throw new Error("Server does not support company links.");
-const config = { origin, cookie: result.headers.getSetCookie()[0]?.split(";")[0] };
-const agents = await connectCompany(config).list();
+const config = { origin, ...(people && { people }), cookie: result.headers.getSetCookie()[0]?.split(";")[0] };
+const link = connectCompany(config);
+if (link.people) await link.people();
+const agents = await link.list();
 const dataDir = defaultDataDir();
 mkdirSync(dataDir, { recursive: true });
 writeFileAtomic(join(dataDir, "company-link.json"), JSON.stringify(config), { mode: 0o600 });

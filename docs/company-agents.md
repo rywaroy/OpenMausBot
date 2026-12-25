@@ -3,35 +3,69 @@
 An employee keeps their default MausBot (the Personal Agent) on their computer.
 In a private conversation started by the employee, `list_bots` also fetches the
 company directory. The Personal Agent can ask one of those bots a text question
-with `coordinate_bots`. The answer resumes the original conversation. Ordinary
-chat takes no directory request unless the agent calls `list_bots`.
+with `coordinate_bots`. The answer resumes the original conversation. Service discovery
+runs when you open Company services or the agent calls `list_bots`.
 
-## Try it on one computer
+## Use the app on one computer
 
-On macOS, open [start.command](../examples/company/start.command) or run
-`pnpm demo:company` from the checkout and visit [the local demo](http://127.0.0.1:4180).
-Use Node 24, the repository dependencies, Swift command line tools and the
-macOS Simplified Chinese sentence embedding. Set `OMB_DEMO_PORT` to change
-the browser port. Ctrl-C closes both temporary servers and clears demo data.
+Open **Collaboration** above the message composer in an owner chat.
+**My agents** shows the engine and model selected for each existing conversation.
+**Open chat** goes to the agent. **Delegate** sends your request in the current
+chat and asks the current model to use the normal `list_bots` and
+`coordinate_bots` tools. Which tools run and how long a reply takes depend on
+the selected engine and its permissions.
 
-The example launches a separate browser UI on loopback and provisions a
-fixture employee session automatically. Use synthetic questions. Anyone
-using this local demo has the same sample account and publication controls.
+**Message** and **Invite** write to a collaboration inbox. The owner can open
+the other local agent's chat, then its inbox, to reply or propose a time.
+All local agents belong to the same owner. To contact a colleague, connect
+the company directory below. **Ask in this chat** passes the displayed
+conversation to the current agent for help writing a response.
 
-- Type `hello` to see a local reply. The three example cards send a question.
-  Click a service in the sidebar to edit an example before sending it.
-- Expand **协作记录** to inspect the request, handoff receipt, tool and reply.
-  Click **企业服务已连接** to unpublish and republish a service. The demo
-  writes the server directory and reads it back through the employee link.
-- **本地语义匹配** runs a local chat-completions adapter with Chinese
-  sentence embeddings, character pairs and sample phrases. Handbook entries,
-  flight schedules and the bilingual phrasebook are synthetic read-only MCP data.
-- **Codex 在线** uses the signed-in Codex CLI for routing, general answers
-  and translation. Selecting it sends each new message to the model provider
-  and uses the account's quota. Translation takes a second model call.
-  Each turn is independent. The demo processes one request at a time.
+For a model-assisted invitation, ask in chat to arrange lunch with a named
+contact and give a date and time. The `plan_meeting` tool looks up contacts
+and prepares one draft per agent in memory. Review the draft in **Collaboration**,
+then send it or discard it. You can also enter up to four times manually.
+The recipient proposes a time, then the other party confirms or suggests
+another one. Confirmation puts a shared event on both OpenMausBot calendars.
+A reschedule keeps the previous time until both sides agree. Cancelling
+removes the shared event. Private events and conflicting times are checked
+on the computer where they are entered. These calendars are internal to
+OpenMausBot. External calendar integrations have their own tools.
 
-For the isolated integration and sign-in tests, run
+## Connect employees
+
+On the company server, enable member email sign-in as described below and
+create `company-people.json` in its data directory. Each entry has a display
+name and the email address verified at sign-in.
+
+```json
+[
+  { "name": "Ada", "email": "ada@example.com" },
+  { "name": "Ming", "email": "ming@example.com" }
+]
+```
+
+Each employee signs in on their own computer using their own address and
+the data directory of their personal app. Restart the app after signing in.
+
+```sh
+node scripts/company-login.ts https://agents.example.com ada@example.com --people
+```
+
+This connects the default personal agent's inbox and contact picker to
+the company server. The other local agents retain local inboxes. The
+default agent's local conversations stay on disk while the company inbox
+is selected. Members can see names and email addresses in the directory.
+The server stores shared messages and meeting details in
+`company-conversations.json`. Only the participants can read a conversation
+through the API. Server administrators with filesystem access can read it.
+Private event records stay on the employee computer. The active chat checks
+for pending requests once per minute while visible. Refresh the inbox for
+changes. Signing in without `--people` grants service access only.
+
+## Verify the integration
+
+From a checkout with dependencies installed and Node 24, run
 
 ```sh
 pnpm exec vitest run server/company-agents.e2e.test.ts server/email-signin.test.ts

@@ -213,6 +213,17 @@ const TOOL_DEFINITIONS = [
     } },
   },
   {
+    name: "plan_meeting",
+    description: "With no arguments, find meeting contacts and current time. With to, title, start, minutes and optional place, prepare an invitation for the user to review. Never sends or books.",
+    inputSchema: { type: "object", properties: {
+      to: { type: "string", description: "Exact contact id from plan_meeting." },
+      title: { type: "string" },
+      start: { type: "string", description: "ISO 8601 with UTC offset." },
+      minutes: { type: "integer", minimum: 5, maximum: 1440 },
+      place: { type: "string" },
+    } },
+  },
+  {
     name: "list_bots",
     description:
       "List every other bot (agent) you can contact, in every department, with its department, model and current status. Call this to discover exact teammate IDs before assigning work or asking advice with coordinate_bots.",
@@ -933,6 +944,7 @@ function catalogTools(profile: CatalogProfile) {
   const BOT_SCOPED_TOOLS = TOOL_DEFINITIONS.filter((tool) =>
     (profile.botId === WATCHER_OPTIONS_CARD_BOT_ID || !WATCHER_TOOL_NAMES.has(tool.name)) &&
     (profile.memoryEnabled !== false || (tool.name !== "memory_update" && tool.name !== "memory_log" && tool.name !== "propose_team_memory")) &&
+    (profile.personalPlans === true || tool.name !== "plan_meeting") &&
     (profile.computerSelection === true || tool.name !== "select_computer") &&
     (profile.room !== true || !ROOM_REFUSED_TOOL_NAMES.has(tool.name)) && (profile.room === true || !ROOM_PLAN_TOOL_NAMES.has(tool.name)) && (profile.board === true || !BOARD_TOOL_NAMES.has(tool.name)) &&
     (profile.imageGeneration === true || !IMAGE_TOOL_NAMES.has(tool.name)) && (profile.videoGeneration === true || !VIDEO_TOOL_NAMES.has(tool.name)) && (profile.appHosting === true || !HOSTING_TOOL_NAMES.has(tool.name)) &&

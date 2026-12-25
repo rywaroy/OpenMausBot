@@ -275,6 +275,7 @@ import { createBotAccessBulkRoutes } from "./routes/bot-access-bulk.ts";
 import { cloudPowerNow, createCloudPower, registerCloudPower, wokeFromSleep, type CloudPower } from "./cloud-power.ts"; import { createWokeNotifier } from "./cloud-woke.ts"; import { createSharedComputerRoutes } from "./routes/shared-computers.ts";
 import { lentCopies, noteSyncBotTurn } from "./routes/cloud-sync.ts"; import { mcpReconnectLine, retryBrokeredMcp } from "./bot-box/broker-mcp.ts"; import { createSetupRecovery } from "./host/setup-recovered.ts";
 import { type CloudOwnership } from "./cloud-owner.ts"; import { memberLoginRefusal, personalMoveRefusal } from "./cloud-team.ts"; import { createCloudTeamHost, type MemberProfile } from "./host/cloud-team-host.ts"; import { createTeamFilesHost } from "./host/team-files-host.ts"; import { companyAgentRoutes } from "./routes/company-agents.ts";
+import { createPersonalPlans } from "./personal-plans.ts";
 import { loadCompanyLink } from "./company-link.ts";
 import { createTeamFilesRoutes } from "./routes/team-files.ts"; import { engineHomes } from "./engine-homes/engine-homes.ts"; import { audienceMember, baseBotId, layerId, memberAudience } from "./audience.ts"; import { createPersonRooms, createRoomReads, type OwnGroupFrames } from "./host/room-reads.ts"; import { createPersonBotOrder } from "./host/person-bot-order.ts"; import { createMeRoutes } from "./routes/me.ts"; import { cleanDisplayName, createOwnerDevices, createPersonNames, seedFromPairing, selfHostedMember } from "./host/person-names.ts"; import { createTeamPhoneRoutes } from "./routes/team-phone.ts"; import { settleCloudHome } from "./cloud-home-settle.ts"; import { CLOUD_NOBODY_KEY, CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts"; import { createTelegramHost } from "./host/telegram-host.ts"; import { createTeamSlackHost, type TeamSlackHostDeps } from "./host/team-slack-host.ts"; import { createTeamSlackMessages } from "./team-slack.ts"; import { createTeamSlackRoutes } from "./routes/team-slack.ts";
 import { createCloudMoveRoutes } from "./cloud-move-http.ts";
@@ -1814,7 +1815,7 @@ function agentsIntegration(
 ) {
   const bot = store.bot(botId), speaking = botForThread(botId, threadId) ?? bot;
   // Only advertises the tools; the routes behind them refuse regardless.
-  const host = { skillAuthoring: skillAuthoringEnabled(cfg), skillBurger: skillBurgerEnabled(cfg), sharedComputers: botLending(), cloudHome: Boolean(CLOUD_HOME), team: Boolean(CLOUD_TEAM), board: Boolean(CLOUD_TEAM),
+  const host = { skillAuthoring: skillAuthoringEnabled(cfg), skillBurger: skillBurgerEnabled(cfg), personalPlans: SELF_HOSTED && !workspaceTeam(), sharedComputers: botLending(), cloudHome: Boolean(CLOUD_HOME), team: Boolean(CLOUD_TEAM), board: Boolean(CLOUD_TEAM),
     voiceNotes: tts.voiceReady(cfg, speaking?.voice) && speaking?.voiceNotes !== false, speech: tts.speechReady(cfg, speaking?.voice), x: Boolean(researchCredential(cfg.treg?.key)), research: researchAvailability.available(), imageGeneration: true, videoGeneration: true, meetings: boat.boatConfigured(cfg), appHosting: hostingCredential() !== null, localVm: localVmAvailability.available(), teammateSkills: liveTeammateSkillsMode() };
   return { ...agentsProxyLaunch(), env: agentsServerEnv({ threadId, bot: bot ?? { id: botId }, room: Boolean(store.groupByThread(threadId)), teamComputer: Boolean(bot && inheritedTeamComputer(bot)), botDriven: automated || botDrivenConversation(store.taskByThread(botId, threadId)), host },
     { generation, depth, skillAuthoring, roomHandoffId, ...(hostFiles && !CLOUD_HOME && !HOSTED_WORKSPACE ? { deliversSavedFiles: true } : {}) },
@@ -8108,6 +8109,8 @@ async function beginTurn(
         : integrations.agents && (sectionPeers.length > 0 || linkedRoster.forPeer(bot))
           ? peerRosterPrompt(sectionPeers, bot, linkedRoster.forPeer(bot))
           : { rules: "", roster: "" }, integrations.agents ? placesElsewhere.roster("roster", botLink.reaches) : ""); const coordinationPrompt = teamPrompt.rules +
+          (SELF_HOSTED && integrations.agents && !workspaceTeam() && !store.groupByThread(threadId)
+            ? "\nFor an invitation to a meal or meeting, call plan_meeting with no arguments to find contacts. Ask about missing contacts, ambiguous names or times. Prepare a draft with the exact id, then ask the user to review in Collaboration above the composer. Only the user sends or confirms there.\n" : "") +
           (company && integrations.agents && bot.defaultBot && !store.groupByThread(threadId) && botLink.accepts()
             ? "\nFor a company service, use list_bots to discover capabilities. Ask the matching company agent via coordinate_bots with its exact id. Send only the minimum question needed, never credentials, files or conversation history. Each query is independent.\n" : "") + (integrations.agents ? personalReach.prompt(bot, threadId, sectionPeers) : "") + departmentDirectoryPrompt(bot, sectionPeers, store.sections, departmentWallHost.prompt(bot)) + networkSitesPrompt(CLOUD_TEAM ? networkConnectorStore.list() : []);
       const credentialPrompt = integrations.agents ? CREDENTIAL_PROMPT + botLogins.secretsPrompt(bot.id, vaultReaders.turn(threadId)) + THREADS_PROMPT + WIDGET_PROMPT : "";
@@ -9307,6 +9310,11 @@ const { webhookIngress, webhookIngressStatus } = await startWebhookIngress(webho
   claimRequest: claimWebhookRequest, door: automationQueues.door,
 });
 webhookBase = webhookIngress?.baseUrl;
+const personalPlans = createPersonalPlans({
+  dataDir: DATA_DIR, company, single: () => !workspaceTeam(), personal: id => !!store.bot(id)?.defaultBot,
+  local: () => store.bots.filter(b => !b.hidden && !b.home).map(({ id, name }) => ({ id, name })),
+});
+if (SELF_HOSTED) ROUTES.push(personalPlans.route);
 if (SELF_HOSTED && !DESKTOP_MANAGED) ROUTES.push(companyAgentRoutes({
   dataDir: DATA_DIR, jobs: sideJobs,
   bot: id => store.bot(id),
@@ -11471,6 +11479,7 @@ function configStatus() {
   const eventLogMaxBytes = threadEventLogMaxBytes(cfg);
   const eventLogRetentionDays = threadEventLogRetentionDays(cfg);
   return {
+    personalPlans: SELF_HOSTED && !workspaceTeam(),
     cloudStarter: cloudPlanTier.starter(), waitingForRoom: engineMemory.waiting(), planTurns: starterCaps.status(), awakeLimit: starterAwake.limit(), pausedBots: starterAwake.paused(), pausedByPerson: botHolds.state(), heldBots: botHolds.heldBots(), ...(routines?.schedulerState().unreadable ? { routinesUnreadable: true } : {}), xai: keyStatus(cfg.xai?.key),
     mistral: keyStatus(cfg.mistral?.key), minimax: keyStatus(cfg.minimax?.key),
     cerebras: keyStatus(cfg.cerebras?.key),
@@ -12944,9 +12953,15 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (why) return json(res, 403, { error: why });
         return json(res, 200, { result: lentScreenResult(parsed.data, await sharedComputers.request(parsed.data, principal, () => botLending() && internalCapabilityIsActive(internalCapability), store.bot(internalCapability.botId))) });
       }
-      const companyAllowed = Boolean(company && internalSender.defaultBot && !internalCapability.roomHandoffId &&
+      const privateTurn = Boolean(SELF_HOSTED && !workspaceTeam() && !cloudGuestDriven(internalCapability.threadId) && !botApiThread(internalCapability.threadId) && !internalCapability.roomHandoffId &&
         !store.groupByThread(internalCapability.threadId) && turnOrigin(internalCapability).kind === "user" &&
         !linkLineage.turn({ threadId: internalCapability.threadId, external: internalCapability.generation === EXTERNAL_RUNTIME_GENERATION }));
+      const companyAllowed = Boolean(company && internalSender.defaultBot && privateTurn);
+      if (method === "POST" && path === "/api/internal/plan-meeting") {
+        if (!privateTurn) return json(res, 403, { error: "Open a private personal chat." });
+        const body = await readInternalBody();
+        return json(res, 200, await personalPlans.prepare(internalSender.id, Object.keys(body).length ? body : undefined));
+      }
       if (method === "GET" && path === "/api/internal/agents") {
         const sender = internalSender;
         const bots = personalReach.peers(store.bots, sender, internalCapability.threadId)

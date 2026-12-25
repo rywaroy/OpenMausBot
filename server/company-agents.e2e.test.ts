@@ -82,3 +82,58 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   expect((await ask()).status).toBe(404);
   expect(docs.calls).toHaveLength(1);
 }, hostTimeout(60_000));
+
+it("prepares an invitation in a bot turn and negotiates it across two private computers", async ({ onTestFinished }) => {
+  const contacts = [{ name: "Ada", email: "ada@example.test" }, { name: "小明", email: "ming@example.test" }];
+  const tokens: string[] = [];
+  const service = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, (config, dir) => {
+    config.signIn = { members: contacts.map(c => c.email) };
+    writeFileSync(join(dir, "company-people.json"), JSON.stringify(contacts));
+    writeFileSync(join(dir, "company-services.json"), "[]");
+    const sessions = new SessionRegistry({ file: join(dir, "sessions.json"), emailScopes: () => ["client"] });
+    for (const c of contacts) tokens.push(sessions.issue({ companyLink: "people", email: c.email, label: c.name, scopes: ["client"] }).token);
+    sessions.close();
+  });
+  onTestFinished(() => service.close());
+  const { url: origin, dataDir } = service.info;
+  const computers = await Promise.all(tokens.map(async token => {
+    const cookie = sessionCookieName(Number(new URL(origin).port), loadEnvironmentId(dataDir)) + "=" + token;
+    const app = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true }, [], undefined, undefined, (_, dir) => {
+      writeFileSync(join(dir, "company-link.json"), JSON.stringify({ origin, cookie, people: true }));
+    });
+    onTestFinished(() => app.close());
+    const { url } = app.info;
+    const { bots } = await (await fetch(url + "/api/bots?messages=0")).json() as { bots: { id: string; threadId: string; defaultBot?: boolean }[] };
+    const bot = bots.find(b => b.defaultBot)!;
+    const path = url + "/api/bots/" + bot.id;
+    const post = (body: object) => ({ method: "POST", headers: { origin: url, "content-type": "application/json" }, body: JSON.stringify(body) });
+    return { bot, dir: app.info.dataDir, send: () => fetch(path + "/messages", post({ threadId: bot.threadId, text: "Lunch" })),
+      async agenda(body?: object) {
+        const res = await fetch(path + "/personal-plans", body && post(body));
+        expect(res.status, await res.clone().text()).toBe(200);
+        return await res.json() as import("../shared/personal-plans.ts").Agenda;
+      } };
+  }));
+  const ada = computers[0]!, ming = computers[1]!;
+  const slot = { start: Date.now() + 86400000, minutes: 60, place: "Cafe" };
+  const to = contacts[1]!.email;
+  writeFileSync(join(ada.dir, "room-plan.json"), JSON.stringify({ [ada.bot.id]: { steps: [
+    { tool: "plan_meeting", arguments: {} },
+    { tool: "plan_meeting", arguments: { to, title: "Lunch", ...slot, start: new Date(slot.start).toISOString() } },
+  ], reply: "Review" } }));
+  expect((await ada.send()).ok).toBe(true);
+  await expect.poll(async () => (await ada.agenda()).draft, { timeout: hostTimeout(15_000) }).toEqual({ to, title: "Lunch", slot });
+  expect((await ming.agenda()).items).toHaveLength(0);
+  await ming.agenda({ kind: "block", title: "Private", slot });
+  const { items } = await ada.agenda({ kind: "invite", to, title: "Lunch", slots: [slot] });
+  const id = items[0]!.id;
+  const later = { ...slot, start: slot.start + 3600000 };
+  await ming.agenda({ kind: "offer", id, revision: 1, slot: later });
+  const booked = await ada.agenda({ kind: "confirm", id, revision: 2 });
+  expect(booked.items[0]?.booked).toEqual(later);
+  expect(booked.privateEntries).toEqual([]);
+  expect((await ming.agenda()).items[0]?.booked).toEqual(later);
+  expect(readFileSync(join(dataDir, "company-conversations.json"), "utf8")).not.toContain("Private");
+  await ming.agenda({ kind: "cancel", id, revision: 3 });
+  expect((await ada.agenda()).items[0]?.booked).toBeUndefined();
+}, 60000);

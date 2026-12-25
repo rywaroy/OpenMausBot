@@ -348,7 +348,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   feature?: "sharedComputers" | "perBotLocalVm";
   memberOnly?: boolean;
 }> = [
-  { methods: ["GET", "POST"], path: /^\/api\/company\/agents$/, memberOnly: true },
+  { methods: ["GET", "POST"], path: /^\/api\/company\/(?:agents|people)$/, memberOnly: true },
   { methods: ["GET"], path: /^\/api\/auth\/session$/ },
   { methods: ["GET"], path: /^\/api\/notifications$/ },
   { methods: ["POST"], path: /^\/api\/notifications\/read-all$/ },
@@ -892,7 +892,7 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
     installation = redeemed?.installation;
     via = "ticket";
   } else if (cookie) {
-    const company = path === "/api/company/agents" && (method === "GET" || method === "POST");
+    const company = (path === "/api/company/agents" || path === "/api/company/people") && (method === "GET" || method === "POST");
     session = options.sessions.authenticate(cookie, company ? "company" : undefined);
     via = "cookie";
   }

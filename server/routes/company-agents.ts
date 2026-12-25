@@ -34,10 +34,10 @@ export function companyAgentRoutes(deps: {
 }): RouteHandler {
   const file = join(deps.dataDir, "company-services.json");
   return async ({ method, path, res, auth, json, readBody, req }) => {
-    if (path !== "/api/company/agents" || !existsSync(file)) return PASS;
+    if (path !== "/api/company/agents") return PASS;
     const email = auth.kind === "session" && auth.session.email;
     if (!email) return json(res, 403, { error: "Sign in with your company email." });
-    const published = services.parse(JSON.parse(readFileSync(file, "utf8")));
+    const published = existsSync(file) ? services.parse(JSON.parse(readFileSync(file, "utf8"))) : [];
     const visible = published.flatMap(service => {
       const bot = deps.bot(service.botId);
       if (!bot || bot.hidden || bot.home || bot.defaultBot || !deps.visible(email, bot.id)) return [];
