@@ -9,11 +9,11 @@ The Personal Agent uses `list_bots` for discovery. Public company agents
 receive a standalone question via `coordinate_bots`. For another employee’s
 data, the caller invokes `use_capability` on that person’s Personal Agent.
 The target checks the authenticated reader, chooses an authorized private
-specialist, extracts arguments from the MCP schema and runs the read-only
-tool. The specialist answers from the result. Neither the target's chat
+specialist, extracts arguments from the MCP schema and runs the authorized
+tools. The specialist answers from the result. Neither the target's chat
 history nor private assistant IDs are sent to the caller.
 
-- `read` returns the authorized answer. Other employees see only submitted
+- `invoke` requests a capability from one owner. Other employees see only submitted
   reports and free slots when those capabilities are shared with them.
 - `match` compares compatible options on both computers without writing.
 - `propose` requests each owner's approval of the same matching option in
@@ -29,7 +29,7 @@ name and the email address verified at sign-in.
 
 ```json
 [
-  { "name": "Ada", "email": "ada@example.com" },
+  { "name": "Ada", "email": "ada@example.com", "department": "Sales" },
   { "name": "Ming", "email": "ming@example.com" }
 ]
 ```
@@ -41,29 +41,43 @@ the data directory of their personal app. Restart the app after signing in.
 node scripts/company-login.ts https://agents.example.com ada@example.com --people
 ```
 
-Omitting `--people` grants only company services. In each employee's data
-directory, publish selected read-only MCP tools in `personal-capabilities.json`.
-Use the *local* specialist ID and explicitly name the allowed readers.
+Omitting `--people` grants only company services.
 
-```json
-[
-  {
-    "botId": "local-specialist-id",
-    "server": "personal-reports",
-    "tool": "published_report",
-    "description": "Read a submitted daily report by date",
-    "readers": ["ada@example.com"]
-  }
-]
-```
+## Share a local agent's capabilities
 
-Mount the server on the specialist and allow the tool in its scope. Both
-stdio and remote MCP servers are supported. The tool must advertise
-`readOnlyHint: true` and return only data safe for every listed reader.
-The reader grants cover the whole tool. Give the owner separate tools
-for publishing content. Adding another read capability needs no form or
-changes to the caller. Custom ACP profiles should set `config.textOnlyCli`
-to a dedicated command with native tools disabled for background lookups.
+1. Open the agent on the provider's computer. Enable its MCP servers and
+   Skills, then open the agent's settings and choose **Capabilities and sharing**
+   (能力与共享). The app lists enabled model-invocable Skills and allowed
+   MCP tools. It asks the agent's model to suggest names, descriptions and
+   tool bindings. The suggestions stay private until the owner publishes.
+2. Select one capability. Review the suggested tools, then choose individual
+   members, a department, or everyone in the company directory. Department
+   selection appears when members have a `department` in `company-people.json`.
+   The company server and the provider both check access. Direct access gives
+   callers a specific capability ID and skips model selection on the provider.
+3. Review data access. The MCP runs with the provider's account. Choose a
+   caller field to have the host supply the authenticated member email in
+   that string argument. The tool must enforce the intended data scope.
+   Only publish a tool whose results are safe for the selected members.
+4. Publish. Ask the caller's Personal Agent a question in its usual conversation.
+   Authorized capabilities appear automatically. Use the same settings
+   to change recipients or stop sharing. A change to a Skill or tool requires
+   review and saving again.
+
+Skill execution uses the installed SKILL.md with the explicitly selected
+tools. Scripts and additional files in a Skill package are outside this flow.
+A Skill can run with no tools or several read-only tools. Tools without
+`readOnlyHint: true` run individually and require confirmation. Read-only
+calls can also require confirmation. The provider's Personal Agent shows
+the caller, request and arguments. Reply “确认” or “拒绝” to that prompt.
+Authorization is checked again before execution. The reply arrives in the
+requester's original conversation.
+
+Both stdio and remote MCP are supported. Custom ACP profiles should set
+`config.textOnlyCli` to a dedicated command with native tools disabled.
+Settings are stored locally in `personal-capabilities.json`. Existing
+read-only entries with `botId`, `server`, `tool`, `description` and
+`readers` remain supported.
 
 For joint decisions, a capability on each computer must use the same tool
 name and arguments, return `structuredContent.options` containing matching
@@ -73,7 +87,8 @@ the selected `option` and an idempotency key `id`. The local calendar MCP
 exposes its commit only for approved execution.
 
 The company server relays requests and results. Operators can access
-relayed data. Read requests and replies expire from memory after one minute.
+relayed data. Ordinary requests expire after one minute. Requests awaiting a single
+owner's approval live in memory for up to 24 hours or until relay restart.
 Joint proposals and approvals persist in `company-decisions.json`.
 The personal servers poll every three seconds without model calls while
 idle. Each keeps its own calendar and submitted reports on disk.

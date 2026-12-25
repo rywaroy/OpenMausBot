@@ -13,6 +13,7 @@ import { IdentitySection } from "./bot-settings/IdentitySection";
 import { SlackSection } from "./bot-settings/SlackSection";
 import { useSlackManagementUrl } from "./bot-settings/useSlackManagement";
 import { SoulSection } from "./bot-settings/SoulSection";
+import { CapabilitySharing } from "./bot-settings/CapabilitySharing";
 import { SkillsSection } from "./bot-settings/SkillsSection";
 import { MemorySection } from "./bot-settings/MemorySection";
 import { RoutinesSection } from "./bot-settings/RoutinesSection";
@@ -75,7 +76,9 @@ export function BotSettingsDialog({ bot, overlay = false }: {
   const teamName = useTeamName();
   const showsVault = useShowsBotVault();
   const placed = isPlaceId(bot.id);
+  const sharing = useStoreSelector(s => s.config?.capabilitySharing);
   const sections = BOT_SECTIONS
+    .filter(entry => entry.id !== "sharing" || (sharing && ownerOrAdmin && !placed))
     .filter((entry) => entry.id !== "slack" || slackUrl !== null)
     .filter((entry) => entry.id !== "visibility" || (!window.ogb && ownerOrAdmin === true && !teamName))
     .filter((entry) => entry.id !== "vault" || (showsVault && !placed))
@@ -165,6 +168,8 @@ export function BotSettingsDialog({ bot, overlay = false }: {
         return <SoulSection bot={bot} patch={derived.patch} />;
       case "slack":
         return slackUrl ? <SlackSection managementUrl={slackUrl} /> : null;
+      case "sharing":
+        return <CapabilitySharing key={bot.id} botId={bot.id} />;
       case "skills":
         return <SkillsSection key={bot.id} bot={bot} />;
       case "memory":

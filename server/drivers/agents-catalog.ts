@@ -214,11 +214,11 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "use_capability",
-    description: "Invoke a colleague's authorized personal capability. Discover the exact personal agent id with list_bots. Their personal agent will route to an allowed private specialist and return only its result. No person is messaged.",
+    description: "Invoke a colleague's authorized personal capability. Use the exact target including any capability suffix. A single provider may require owner approval. A pending response means no action has been executed yet.",
     inputSchema: { type: "object", required: ["target", "request", "mode"], properties: {
       target: { type: "string", description: "Exact remote-person id from list_bots." },
       request: { type: "string", description: "The minimal information request, preserving dates and constraints. Never send secrets or history." },
-      mode: { type: "string", enum: ["read", "match", "propose"], description: "read for information from the other person, match for compatible options across both owners without side effects, propose only when explicitly asked to arrange something. Proposals require both owners to approve." },
+      mode: { type: "string", enum: ["invoke", "match", "propose"], description: "invoke for a single provider (including actions needing their approval). Only for joint scheduling use match to compare availability or propose to book a shared option with both owners’ approval." },
     } },
   },
   {

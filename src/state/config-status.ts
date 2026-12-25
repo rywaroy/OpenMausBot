@@ -24,6 +24,7 @@ export interface OpenAiCompatCustomHeadersSummary {
 
 /** GET /api/config — configured flags only; secrets are never echoed. */
 export interface ConfigStatus {
+  capabilitySharing?: boolean;
   companyDirectory?: boolean;
   /** The privacy switches in force on this server; absent from older servers, where both are on. */
   privacy?: import("../../shared/privacy").PrivacyStatus;

@@ -19,7 +19,7 @@ export function CapabilityDirectory({ botId, start }: { botId: string; start: (p
     };
     const update = () => void refresh().catch(() => { if (active) setOffline(true); });
     update();
-    const timer = window.setInterval(update, 60000);
+    const timer = window.setInterval(update, 10000);
     document.addEventListener("visibilitychange", update);
     return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", update); };
   }, [botId]);

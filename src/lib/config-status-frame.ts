@@ -3,7 +3,7 @@ import type { ConfigStatus } from "@/state/config-status";
 // A setting left out here is wiped from state.config whenever a config frame lands.
 export type ConfigStatusFrame = Pick<
   ConfigStatus,
-  "companyDirectory" | "awakeLimit" | "pausedBots" | "pausedByPerson" | "heldBots" | "xai" | "mistral" | "minimax" | "cerebras" | "groq" | "greenference" | "modelgo" | "meta" | "deepseek" | "xResearch" | "treg" | "postiz" | "hindsight" | "anthropic" | "openai" | "openrouter" | "openaiCompat" | "fleet" | "composio" | "box" | "vps" | "rooms" | "mcp" | "threads" | "threadTitles" | "automaticRecovery" | "cacheKeepWarm" | "teammateSkills" | "localVm" | "opencodeGo" | "tts" | "decider" | "helpers" | "imageGen" | "live" | "savedKeys" | "profile" | "ownProfile" | "everyBotRules" | "language" | "features" | "onboarding" | "browserEngine" | "browserProfiles" | "edition" | "budgets" | "billing" | "managedPolicy" | "cloudHome" | "hostedWorkspace" | "team" | "workspaceBanner" | "toolGroups" | "privacy"
+  "capabilitySharing" | "companyDirectory" | "awakeLimit" | "pausedBots" | "pausedByPerson" | "heldBots" | "xai" | "mistral" | "minimax" | "cerebras" | "groq" | "greenference" | "modelgo" | "meta" | "deepseek" | "xResearch" | "treg" | "postiz" | "hindsight" | "anthropic" | "openai" | "openrouter" | "openaiCompat" | "fleet" | "composio" | "box" | "vps" | "rooms" | "mcp" | "threads" | "threadTitles" | "automaticRecovery" | "cacheKeepWarm" | "teammateSkills" | "localVm" | "opencodeGo" | "tts" | "decider" | "helpers" | "imageGen" | "live" | "savedKeys" | "profile" | "ownProfile" | "everyBotRules" | "language" | "features" | "onboarding" | "browserEngine" | "browserProfiles" | "edition" | "budgets" | "billing" | "managedPolicy" | "cloudHome" | "hostedWorkspace" | "team" | "workspaceBanner" | "toolGroups" | "privacy"
 >;
 
 /** What the server says about the place itself. Its frames carry them as GET /api/config does, one left out meaning
@@ -21,6 +21,7 @@ function placeFields(frame: object, held: ConfigStatus | null | undefined): Part
 export function configStatusFromFrame(frame: ConfigStatusFrame, held?: ConfigStatus | null): ConfigStatus {
   return {
     ...placeFields(frame, held),
+    capabilitySharing: frame.capabilitySharing,
     companyDirectory: frame.companyDirectory,
     xai: frame.xai,
     mistral: frame.mistral, minimax: frame.minimax,

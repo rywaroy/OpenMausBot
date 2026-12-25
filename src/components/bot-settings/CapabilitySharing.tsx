@@ -1,0 +1,158 @@
+import { useEffect, useState } from "react";
+import { ArrowLeft, BookOpen, ChevronRight, Plug, RefreshCw, Users } from "lucide-react";
+import type { CapabilitySource, Publication, SharingCatalog, ToolRef } from "../../../shared/capability-sharing";
+import { api } from "@/state/api";
+import { t } from "@/lib/i18n";
+
+const field = "w-full min-w-0 rounded-lg border border-hairline bg-panel px-3 py-2 text-sm text-ink";
+const label = "block space-y-1.5 text-[13px] font-medium text-ink";
+const same = (a: ToolRef, b: ToolRef) => a.server === b.server && a.tool === b.tool;
+const toggle = (values: string[], value: string) => values.includes(value) ? values.filter(v => v !== value) : [...values, value];
+
+export function CapabilitySharing({ botId }: { botId: string }) {
+  const path = "/api/bots/" + botId + "/sharing";
+  const [data, setData] = useState<SharingCatalog>();
+  const [draft, setDraft] = useState<Publication>();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [revision, setRevision] = useState(0);
+  const [analyzing, setAnalyzing] = useState(false);
+  useEffect(() => {
+    const control = new AbortController();
+    const { signal } = control;
+    const load = async () => {
+      const catalog = await api<SharingCatalog>(path, { signal });
+      setData(catalog);
+      if (catalog.sources.every(s => catalog.published.some(g => g.id === s.id))) return;
+      setAnalyzing(true);
+      const sources = await api<CapabilitySource[]>(path + "/suggest" + (revision ? "?refresh" : ""), { method: "POST", body: "{}", signal });
+      setData(current => current && { ...current, sources });
+    };
+    void load().catch(e => {
+      if (!signal.aborted) setError(e.message);
+    }).finally(() => { if (!signal.aborted) setAnalyzing(false); });
+    return () => control.abort();
+  }, [path, revision]);
+
+  const refresh = () => { setData(undefined); setNotice(""); setError(""); setRevision(r => r + 1); };
+  const feedback = <>
+    {error && <p role="alert" className="break-words text-sm text-danger">{error}</p>}
+    {notice && <p role="status" className="text-sm text-ink-secondary">{notice}</p>}
+  </>;
+  if (!data) return <div className="space-y-3">{feedback}{error
+    ? <button className="ui-button" onClick={refresh}>{t("caps.refresh")}</button>
+    : <p role="status" className="text-sm text-ink-secondary">{t("caps.scanning")}</p>}</div>;
+
+  const existing = data.published.find(p => p.id === draft?.id);
+  const source = data.sources.find(s => s.id === draft?.id);
+  const save = async (rule: Publication, remove = false) => {
+    setError(""); setSaving(true);
+    try {
+      await api(path + "/" + rule.id, remove ? { method: "DELETE" } : { method: "PUT", body: JSON.stringify(rule) });
+      setData(current => {
+        if (!current) return current;
+        const published = current.published.filter(p => p.id !== rule.id);
+        return { ...current, stale: current.stale.filter(id => id !== rule.id), published: remove ? published : [...published, rule] };
+      });
+      setDraft(undefined);
+      setNotice(t(remove ? "caps.removed" : "caps.saved", { name: rule.name }));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!draft || !source) return <div className="space-y-3 text-sm">
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-ink-secondary" role="status">{analyzing ? t("caps.analyzing") : t("caps.summary", { count: data.sources.length, live: data.published.filter(p => !data.stale.includes(p.id)).length })}</span>
+      <button className="ui-button ui-button-sm shrink-0" disabled={analyzing || saving} onClick={refresh}><RefreshCw size={14} />{t("caps.refresh")}</button>
+    </div>
+    {feedback}
+    {data.unavailable.map(name => <p key={name} className="text-ink-secondary">{t("caps.offline", { name })}</p>)}
+    {data.published.filter(p => !data.sources.some(s => s.id === p.id)).map(p => <div key={p.id} className="space-y-2 rounded-xl bg-card p-3">
+      <p>{t("caps.unavailable", { name: p.name })}</p>
+      <button className="ui-button ui-button-sm" disabled={saving} onClick={() => void save(p, true)}>{t("caps.revoke")}</button>
+    </div>)}
+    {!data.sources.length && <p className="text-ink-secondary">{t("caps.empty")}</p>}
+    {data.sources.map(s => {
+      const published = data.published.find(g => g.id === s.id);
+      const Icon = s.skill ? BookOpen : Plug;
+      const needsApproval = s.suggested.some(ref => data.tools.some(tool => same(ref, tool) && !tool.readOnly));
+      return <button key={s.id} type="button" disabled={saving || (!published && analyzing)} onClick={() => {
+        setNotice(""); setError("");
+        setDraft(published ?? { id: s.id, name: s.name, description: s.description, tools: s.suggested, approval: needsApproval, readers: [], departments: [], audience: "people", direct: false });
+      }} className="flex w-full items-center gap-3 rounded-xl border border-hairline bg-card p-3 text-start hover:bg-control">
+        <Icon size={17} className="shrink-0 text-ink-secondary" />
+        <span className="min-w-0 grow space-y-1">
+          <span className="block truncate font-medium">{published?.name ?? s.name}</span>
+          <span className="block break-words text-[13px] text-ink-secondary">{published?.description ?? s.description}</span>
+          <span className="block truncate text-xs text-ink-tertiary">{s.skill ? "Skill · " + s.skill : "MCP · " + s.mcp!.server + " / " + s.mcp!.tool}</span>
+          {published && <span className="flex items-center gap-1.5 text-xs"><Users size={13} />{published.audience === "company" ? t("caps.company") : published.audience === "department" ? published.departments.join(" · ") : data.people.filter(p => published.readers.includes(p.id)).map(p => p.name).join(" · ")}</span>}
+        </span>
+        <span className="shrink-0 text-xs text-ink-secondary">{t(data.stale.includes(s.id) ? "caps.review" : published ? "caps.shared" : "caps.private")}</span><ChevronRight size={14} className="shrink-0" />
+      </button>;
+    })}
+    <p className="text-xs text-ink-secondary">{t("caps.hint")}</p>
+  </div>;
+
+  const patch = (part: Partial<Publication>) => setDraft({ ...draft, ...part });
+  const departments = [...new Set(data.people.flatMap(p => p.department ?? []))];
+  const selected = data.tools.filter(tool => draft.tools.some(ref => same(ref, tool)));
+  const write = selected.some(tool => !tool.readOnly);
+  const invalid = !draft.name.trim() || !draft.description.trim() || (write && selected.length > 1) ||
+    selected.length !== draft.tools.length || (draft.audience === "people" && !draft.readers.length) ||
+    (draft.audience === "department" && !draft.departments.length);
+  return <fieldset disabled={saving} data-setting-saving={saving ? "" : undefined} className="min-w-0 space-y-2.5 text-sm">
+    <button type="button" className="flex items-center gap-2 text-ink-secondary hover:text-ink" onClick={() => { setDraft(undefined); setError(""); }}><ArrowLeft size={15} />{t("caps.back")}</button>
+    {data.stale.includes(draft.id) && <p className="text-ink-secondary">{t("caps.changed")}</p>}
+    <label className={label}><span>{t("caps.name")}</span><input className={field} value={draft.name} maxLength={80} onChange={e => patch({ name: e.target.value })} /></label>
+    <label className={label}><span>{t("caps.description")}</span><textarea className={field} rows={2} value={draft.description} maxLength={500} onChange={e => patch({ description: e.target.value })} /></label>
+    <label className={label}><span>{t("caps.audience")}</span>
+      <select className={field} value={draft.audience} onChange={e => patch({ audience: e.target.value as Publication["audience"] })}>
+        <option value="people">{t("caps.people")}</option>
+        {departments.length > 0 && <option value="department">{t("caps.department")}</option>}
+        <option value="company">{t("caps.company")}</option>
+      </select>
+    </label>
+    {draft.audience === "people" && <div className="max-h-48 overflow-y-auto rounded-xl border border-hairline">
+      {!data.people.length && <p className="p-3 text-ink-secondary">{t("caps.noPeople")}</p>}
+      {data.people.map(p => <label key={p.id} className="flex cursor-pointer items-center gap-3 p-3 hover:bg-control">
+        <input type="checkbox" checked={draft.readers.includes(p.id)} onChange={() => patch({ readers: toggle(draft.readers, p.id) })} />
+        <span className="min-w-0"><span className="block truncate">{p.name}</span><span className="block truncate text-xs text-ink-secondary">{p.id}</span></span>
+      </label>)}
+    </div>}
+    {draft.audience === "department" && departments.map(d => <label key={d} className="flex items-center gap-2"><input type="checkbox" checked={draft.departments.includes(d)} onChange={() => patch({ departments: toggle(draft.departments, d) })} />{d}</label>)}
+    {draft.audience === "company" && <p className="text-[13px] text-ink-secondary">{t("caps.everyone")}</p>}
+    <div className="space-y-2 rounded-xl bg-card p-3">
+      <h4 className="font-medium">{t("caps.permissions")}</h4>
+      {source.skill && <p className="text-xs text-ink-secondary">Skill · {source.skill}</p>}
+      {data.tools.filter(tool => source.skill || same(tool, source.mcp!)).map(tool => {
+        const ref = draft.tools.find(r => same(r, tool));
+        return <div key={tool.server + "/" + tool.tool} className="space-y-2">
+          <label className="flex items-center gap-2 break-all">
+            {source.skill && <input type="checkbox" checked={!!ref} onChange={() => patch({
+              tools: ref ? draft.tools.filter(r => r !== ref) : [...draft.tools, { server: tool.server, tool: tool.tool }],
+              approval: !tool.readOnly || draft.approval,
+            })} />}
+            <span className="min-w-0">{tool.server} / {tool.tool}</span>
+          </label>
+          {ref && tool.fields.length > 0 && <label className={label}><span>{t("caps.data")}</span>
+            <select className={field} value={ref.callerField ?? ""} onChange={e => patch({ tools: draft.tools.map(r => r === ref ? { ...r, callerField: e.target.value || undefined } : r) })}>
+              <option value="">{t("caps.full")}</option>
+              {tool.fields.map(f => <option key={f} value={f}>{t("caps.caller", { field: f })}</option>)}
+            </select></label>}
+        </div>;
+      })}
+      {write && <p className="text-[13px] text-ink-secondary">{t(selected.length > 1 ? "caps.singleWrite" : "caps.write")}</p>}
+      <label className="flex items-center gap-2"><input type="checkbox" disabled={write} checked={write || draft.approval} onChange={e => patch({ approval: e.target.checked })} />{t("caps.approval")}</label>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={draft.direct} onChange={e => patch({ direct: e.target.checked })} />{t("caps.direct")}</label>
+    </div>
+    {feedback}
+    <div className="flex flex-wrap justify-end gap-2">
+      {existing && <button className="ui-button text-danger" onClick={() => void save(existing, true)}>{t("caps.revoke")}</button>}
+      <button className="ui-button ui-button-primary" disabled={invalid} onClick={() => void save({ ...draft, approval: write || draft.approval })}>{t(saving ? "caps.saving" : existing ? "caps.update" : "caps.publish")}</button>
+    </div>
+  </fieldset>;
+}

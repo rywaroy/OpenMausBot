@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { AppWindow, Archive, AudioLines, Bell, CircleCheck, ExternalLink, FileText, LockKeyhole, Monitor, Plug, ShieldCheck, Slack, Sparkles, Trash2 } from "lucide-react";
+import { AppWindow, Archive, AudioLines, Bell, CircleCheck, ExternalLink, FileText, LockKeyhole, Monitor, Plug, Share2, ShieldCheck, Slack, Sparkles, Trash2 } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { simpleApprovalName } from "@/lib/approval-mode-options";
@@ -24,6 +24,7 @@ import { DefaultBotHideNavRow } from "../DefaultBotControls";
 import { Layer } from "../Layer";
 import { offersReasoning } from "../model-picker-reasoning";
 import { SoulField } from "../SoulField";
+import { CapabilitySharing } from "../bot-settings/CapabilitySharing";
 import { BotApiCard } from "../bot-settings/BotApiCard";
 import { CheckWorkSetting } from "../bot-settings/CheckWorkSetting";
 import { PackageProvenance } from "../bot-settings/PackageProvenance";
@@ -252,6 +253,8 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
             )}
           </>,
         };
+      case "sharing":
+        return { title: t("caps.title"), body: <CapabilitySharing key={bot.id} botId={bot.id} /> };
       case "check-work":
         return { title: t("botSettings.checkWork.title"), body: <CheckWorkSetting bot={bot} bare /> };
       case "connect":
@@ -313,6 +316,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
       </SettingsGroup>
 
       <SettingsGroup label={t("botPanel.group.permissions")} anchor="approval">
+        {state.config?.capabilitySharing && !placed && ownerOrAdmin && <NavRow data-panel-row="sharing" icon={Share2} title={t("caps.title")} onClick={() => open("sharing")} />}
         <NavRow data-panel-row="access" icon={ShieldCheck} title={t("botPanel.access.title")} value={accessValue} onClick={() => open("access")} />
         <NavRow data-panel-row="check-work" icon={CircleCheck} title={t("botSettings.checkWork.title")} value={t(bot.checkWork ? "botPanel.on" : "botPanel.off")} onClick={() => open("check-work")} />
         <AdvancedSettingsRow />

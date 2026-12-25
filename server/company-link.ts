@@ -42,12 +42,13 @@ export function connectCompany(config: unknown) {
     return response.json();
   }
   const exchange = people ? async (action?: PeerAction) => await request(AbortSignal.timeout(8000), action, "exchanges") as Mailbox : undefined;
+  const members = () => request(AbortSignal.timeout(5000), undefined, "exchanges?directory") as Promise<Mailbox>;
   return {
-    exchange,
+    exchange, members,
     people: people ? async () => await request(AbortSignal.timeout(8000), undefined, "people") as { items: { booked?: Appointment }[] } : undefined,
     get: (id: string) => peers.get(id),
     async list() {
-      const [raw, contacts] = await Promise.all([request(AbortSignal.timeout(5000)), people ? request(AbortSignal.timeout(5000), undefined, "exchanges?directory") as Promise<Mailbox> : undefined]);
+      const [raw, contacts] = await Promise.all([request(AbortSignal.timeout(5000)), people ? members() : undefined]);
       const { agents } = directory.parse(raw);
       peers.clear();
       const services = agents.map(({ id: botId, name, capabilities }) => {
@@ -55,9 +56,13 @@ export function connectCompany(config: unknown) {
         peers.set(id, { company: true, id, botId, name });
         return { id, name, capabilities };
       });
-      const colleagues = (contacts?.people ?? []).map(({ id, name, capabilities }) => ({
-        id: "person-" + Buffer.from(id).toString("base64url"), name, capabilities,
-      }));
+      const colleagues = (contacts?.people ?? []).flatMap(({ id, name, capabilities, direct }) => {
+        const target = "person-" + Buffer.from(id).toString("base64url");
+        return [
+          ...(capabilities.length ? [{ id: target, name, capabilities }] : []),
+          ...(direct ?? []).map(g => ({ id: target + "." + g.id, name, capabilities: [g.description] })),
+        ];
+      });
       return [...services, ...colleagues];
     },
     async query(peer: CompanyPeer, message: string, signal: AbortSignal) {

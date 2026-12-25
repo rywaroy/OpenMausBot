@@ -84,7 +84,11 @@ it("discovers a published service, returns a private lookup to the Personal Agen
 }, hostTimeout(60_000));
 
 it("restricts published capabilities and requires two distinct owner approvals", async ({ onTestFinished }) => {
-  const contacts = [{ name: "Ada", email: "ada@example.test" }, { name: "小明", email: "ming@example.test" }];
+  const contacts = [
+    { name: "Ada", email: "ada@example.test", department: "Sales" },
+    { name: "小明", email: "ming@example.test" },
+    { name: "Sam", email: "sam@example.test", department: "Support" },
+  ];
   const tokens: string[] = [];
   const service = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, (config, dir) => {
     config.signIn = { members: contacts.map(c => c.email) };
@@ -127,4 +131,55 @@ it("restricts published capabilities and requires two distinct owner approvals",
   expect((await ada(confirm)).status).toBe(409);
   expect((await mailbox(ming(confirm))).items[1]!.state).toBe("done");
   expect(readFileSync(join(dataDir, "company-decisions.json"), "utf8")).not.toContain(answer.result);
+
+  const sam = clients[2]!;
+  const capability = "abcdef123456abcdef123456";
+  const direct = { id: capability, description: "Request supplies" };
+  await ming({ kind: "publish", grants: [
+    { ...direct, readers: [], direct: true, audience: "department", departments: ["Sales"] },
+    { description: "Catalog", readers: [], audience: "company" },
+  ] });
+  expect((await mailbox(ada())).people.find(p => p.id === request.to)?.direct).toEqual([direct]);
+  expect((await mailbox(sam())).people.find(p => p.id === request.to)).toMatchObject({ capabilities: ["Catalog"], direct: [] });
+  const order = { ...request, capability, id: crypto.randomUUID(), request: "Order 12" };
+  expect((await sam({ ...order, from: contacts[0]!.email })).status).toBe(403);
+  expect((await ada(order)).status).toBe(200);
+  const hold = { kind: "hold", id: order.id };
+  expect((await ada(hold)).status).toBe(409);
+  expect((await mailbox(ming(hold))).items.at(-1)?.state).toBe("held");
+  expect((await ada({ kind: "approve", id: order.id })).status).toBe(409);
+  await ming({ kind: "result", id: order.id, result: "Confirmed" });
+  expect((await mailbox(ada())).items.at(-1)?.result).toBe("Confirmed");
+  await ming({ kind: "publish", grants: [] });
+  expect((await ada({ ...order, id: crypto.randomUUID() })).status).toBe(403);
+
+  const forms = await startFakeHttpMcp({ tools: [
+    { name: "submit", inputSchema: { type: "object", properties: { owner: { type: "string" } } } },
+  ] });
+  onTestFinished(() => forms.close());
+  const provider = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, (config, dir) => {
+    config.mcpServers = { forms: { type: "http", url: forms.url, headers: {}, enabled: true } };
+    const cookie = sessionCookieName(Number(new URL(origin).port), loadEnvironmentId(dataDir)) + "=" + tokens[1];
+    writeFileSync(join(dir, "company-link.json"), JSON.stringify({ origin, cookie, people: true }));
+  });
+  onTestFinished(() => provider.close());
+  const base = provider.info.url;
+  const { bot } = await runControlOmb(["new-bot", "--name", "Forms", "--url", base]) as { bot: { id: string } };
+  const path = base + "/api/bots/" + bot.id + "/sharing";
+  const catalog = await (await fetch(path)).json() as import("../shared/capability-sharing.ts").SharingCatalog;
+  expect(catalog.published).toEqual([]);
+  expect(catalog.tools).toMatchObject([{ tool: "submit", fields: ["owner"], readOnly: false }]);
+  const record = catalog.sources.find(s => s.mcp?.tool === "submit")!;
+  const headers = { origin: base, "content-type": "application/json" };
+  const save = (approval: boolean) => fetch(path + "/" + record.id, { method: "PUT", headers, body: JSON.stringify({
+    id: record.id, name: "Submit", description: "Submit", audience: "people", departments: [], readers: [contacts[0]!.email],
+    direct: true, approval, tools: [{ ...record.mcp, callerField: "owner" }],
+  }) });
+  expect((await save(false)).status).toBe(400);
+  expect((await save(true)).status).toBe(200);
+  expect((await mailbox(ada())).people.find(p => p.id === request.to)?.direct).toEqual([{ id: record.id, description: "Submit" }]);
+  expect((await sam({ ...order, capability: record.id })).status).toBe(403);
+  expect((await fetch(path + "/" + record.id, { method: "DELETE", headers })).status).toBe(200);
+  expect((await ada({ ...order, id: crypto.randomUUID(), capability: record.id })).status).toBe(403);
+  expect(forms.calls).toEqual([]);
 }, hostTimeout(60_000));
