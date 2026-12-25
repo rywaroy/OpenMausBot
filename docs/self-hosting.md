@@ -19,6 +19,9 @@ MausBot under **＋ → Connect to another computer**.
 For server feature switches, defaults and configuration-file instructions, see
 [Feature switches](feature-flags.md).
 
+To let employees keep a Personal Agent on their computer and query shared
+services on this server, see [Company agents](company-agents.md).
+
 ## From the desktop app, with no terminal
 
 If this computer can already sign in to the machine with SSH (a key in your

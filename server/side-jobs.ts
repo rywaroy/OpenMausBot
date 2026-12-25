@@ -43,7 +43,7 @@ export function helperSelection(cfg: HelperConfig, env: Record<string, string | 
 /** "side-question": a /btw question beside a chat, on that chat's own engine and never added to it: the one-off text call,
  * or on an engine without one (Codex, ACP engines) its background call, which runs with no MCP servers in an empty folder. */
 /** "suggested-reply": the composer's next-line suggestion, only ever on the bot's own engine's smallest model. */
-export type SideJob = "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "skill-burger" | "suggested-reply" | "thread-title" | "side-question" | "quick-actions";
+export type SideJob = "company" | "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "skill-burger" | "suggested-reply" | "thread-title" | "side-question" | "quick-actions";
 
 export type SideJobInstance = Pick<ProviderInstance, "instanceId" | "driverKind" | "enabled" | "generateText" | "generateMemoryText" | "models" | "quickModelsUsable" | "openRouter"> & {
   adapter: { capabilities: Pick<ProviderAdapter["capabilities"], "agentsMcp"> };
@@ -92,6 +92,7 @@ export interface SideJobsDeps {
 }
 
 interface SideJobContext {
+  email?: string;
   threadId?: string;
   instance?: SideJobInstance | null;
   modelSelection?: SideJobBot["modelSelection"];
@@ -108,7 +109,7 @@ type TextCall = (prompt: string, options?: TextGenerationOptions) => Promise<str
 
 /** Jobs someone is waiting on, and the representative, which must never get tools, run only on a one-off text call:
  * generateMemoryText starts a whole agent process. */
-const ONE_OFF_ONLY: ReadonlySet<SideJob> = new Set(["compaction", "setup-suggestions", "quick-actions", "representative", "status-reply", "skill-burger", "thread-title"]);
+const ONE_OFF_ONLY: ReadonlySet<SideJob> = new Set(["company", "compaction", "setup-suggestions", "quick-actions", "representative", "status-reply", "skill-burger", "thread-title"]);
 
 function ownCall(job: SideJob, instance: SideJobInstance): TextCall | undefined {
   const call = ONE_OFF_ONLY.has(job) ? instance.generateText : instance.generateText ?? instance.generateMemoryText;
@@ -176,7 +177,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
   const booked = (job: SideJob, bot: SideJobBot, instance: SideJobInstance, call: TextCall, trigger: UsageTrigger, fixed: () => TextGenerationOptions): SideJobText["generateText"] =>
     async (prompt, options) => {
       const { checkModel, ...generation } = fixed();
-      const budgetBot = job === "thread-title" ? bot.id : undefined;
+      const budgetBot = job === "thread-title" || job === "company" ? bot.id : undefined;
       if (!checkModel) deps.assertWithinBudget(budgetBot);
       const threadId = job === "thread-title" ? bot.threadId : `${job}-${randomUUID()}`;
       return call(prompt, {
@@ -313,10 +314,10 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     const selection = (job === "thread-title" ? at.modelSelection : undefined) ?? bot.modelSelection;
     const own = at.instance ?? deps.instance(selection.instanceId);
     if (!own || deps.refusal(own)) return null;
-    const ownTitleModel = selection.instanceId === own.instanceId ? selection.model : undefined;
-    if (job === "thread-title") {
-      if (!own.enabled || (deps.modelAllowed && (!ownTitleModel || !deps.modelAllowed({ instanceId: own.instanceId, model: ownTitleModel })))) return null;
-      if (at.titleModel && !at.ownOnly) {
+    const selectedModel = selection.instanceId === own.instanceId ? selection.model : undefined;
+    if (job === "thread-title" || job === "company") {
+      if (!own.enabled || (deps.modelAllowed && (!selectedModel || !deps.modelAllowed({ instanceId: own.instanceId, model: selectedModel })))) return null;
+      if (job === "thread-title" && at.titleModel && !at.ownOnly) {
         const { instanceId, model } = at.titleModel;
         const target = deps.instance(instanceId);
         if (!target?.enabled || !target.generateText || deps.refusal(target) || deps.modelAllowed?.(at.titleModel) === false) return null;
@@ -324,7 +325,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
         if (option?.orgBlocked || option?.needsCliUpdate) return null;
         return { via: "engine", generateText: booked(job, bot, target, target.generateText.bind(target), { kind: "bot", botId: bot.id }, () => ({ model })) };
       }
-      if (own.driverKind === "claudeAgent" && ownTitleModel && !ONE_OFF_MODEL_ID.test(ownTitleModel)) return null;
+      if (own.driverKind === "claudeAgent" && selectedModel && !ONE_OFF_MODEL_ID.test(selectedModel)) return null;
     }
     if (job === "suggested-reply") return lightText(bot, own);
     const selectedMemory = job === "memory" && bot.memoryModel?.instanceId === own.instanceId ? bot.memoryModel : undefined;
@@ -332,6 +333,10 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     // The review's changes are written with the bot's own skill tools, whoever read the conversation.
     if (job === "skill-review" && own.adapter.capabilities.agentsMcp !== true) return null;
     const call = ownCall(job, own);
+    if (job === "company") {
+      if (!call) return null;
+      return { via: "engine", generateText: booked(job, bot, own, call, { kind: "bot", botId: bot.id, email: at.email }, () => ({ model: selectedModel })) };
+    }
     if (call) {
       // The summary belongs to a turn that already passed the spend limit and is not booked on its own.
       if (job === "compaction") return { via: "engine", generateText: call };
@@ -347,7 +352,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
           generateText: selectedMemory ? writeMemory(bot, own, call, selectedMemory) : booked(job, bot, own, call, { kind: "bot", botId: bot.id }, () => ({})),
         };
       }
-      return { via: "engine", generateText: booked(job, bot, own, call, { kind: "bot", botId: bot.id }, () => job === "thread-title" ? { model: ownTitleModel } : { fallback: ownFallback(bot, own) }) };
+      return { via: "engine", generateText: booked(job, bot, own, call, { kind: "bot", botId: bot.id }, () => job === "thread-title" ? { model: selectedModel } : { fallback: ownFallback(bot, own) }) };
     }
     if (at.ownOnly || !helperModelAllowed(bot)) return null;
     const helper = usableHelper();

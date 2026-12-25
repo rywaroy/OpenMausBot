@@ -87,6 +87,8 @@ const sessionSchema = z.object({
   /** A team session the Admin's roster check (cloud-team-roster.ts) last found its member in the team, at this role: it ends
    * within the hour of that, so a browser or app in use stays signed in with no new pairing. */
   vouchedAt: z.number().optional(),
+  /** Only the company directory and its queries accept this cookie, including for an administrator. */
+  companyLink: z.literal(true).optional(),
   /** A browser sign-in (PairingCode `browser`): accepted only as its browser's cookie, never as a bearer token. */
   cookieOnly: z.literal(true).optional(),
   owner: z.string().max(254).optional(),
@@ -690,7 +692,7 @@ export class SessionRegistry {
   }
 
   /** `expiresInMs`: a sign-in that ends that soon, never renewed. */
-  issue(input: { label: string; scopes: Scope[]; userId?: string; email?: string; expiresInMs?: number; installation?: string }): { token: string; session: PublicSession } {
+  issue(input: { companyLink?: true; label: string; scopes: Scope[]; userId?: string; email?: string; expiresInMs?: number; installation?: string }): { token: string; session: PublicSession } {
     return this.issueAccount(input);
   }
 
@@ -731,7 +733,7 @@ export class SessionRegistry {
     }, "portal");
   }
 
-  private issueAccount(input: { label: string; scopes: Scope[]; userId?: string; email?: string; expiresInMs?: number; installation?: string }, membershipAuthority?: "portal"): { token: string; session: PublicSession } {
+  private issueAccount(input: { companyLink?: true; label: string; scopes: Scope[]; userId?: string; email?: string; expiresInMs?: number; installation?: string }, membershipAuthority?: "portal"): { token: string; session: PublicSession } {
     this.refusePersonal(input.scopes);
     this.prune();
     const now = this.now();
@@ -746,6 +748,7 @@ export class SessionRegistry {
       expiresAt: now + Math.min(SESSION_TTL_MS, SESSION_MAX_AGE_MS, input.expiresInMs ?? Infinity),
     };
     if (input.expiresInMs !== undefined) record.fixedTerm = true;
+    if (input.companyLink) record.companyLink = true;
     if (input.userId) record.userId = input.userId;
     if (input.email) record.email = input.email;
     if (membershipAuthority) record.membershipAuthority = membershipAuthority;
@@ -817,13 +820,14 @@ export class SessionRegistry {
     }
   }
 
-  authenticate(token: string | undefined): SessionRecord | null {
+  authenticate(token: string | undefined, purpose?: "company"): SessionRecord | null {
     if (!token) return null;
     this.recheckMembership();
     const hash = sha256(token);
     const now = this.now();
     const record = this.sessions.find((s) => sameDigest(s.tokenHash, hash));
     if (!record || record.expiresAt <= now || this.personal(record.scopes)) return null;
+    if (record.companyLink && purpose !== "company") return null;
     const lastWrite = this.lastSeenWrites.get(record.id) ?? 0;
     if (now - lastWrite >= LAST_SEEN_WRITE_INTERVAL_MS) {
       record.lastSeenAt = now;

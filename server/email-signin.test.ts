@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, statSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -189,6 +189,26 @@ describe("sign in with your email on a hosted server", () => {
     const listed = await call("/api/auth/sessions", { headers: { cookie, origin: `https://${HOST}` } });
     expect(listed.status).toBe(200);
     expect(listed.body.sessions.some((s: { email?: string }) => s.email === "her@example.test")).toBe(true);
+  });
+
+  it("limits the Personal Agent CLI sign-in to company services even for an administrator", async () => {
+    writeFileSync(join(home, ".openmausbot", "company-services.json"), "[]");
+    const local = join(home, "personal");
+    const origin = `http://127.0.0.1:${PORT}`;
+    const cli = spawn(process.execPath, ["scripts/company-login.ts", origin, "her@example.test"], {
+      cwd: ROOT, env: { HOME: home, USERPROFILE: home, OMB_DATA_DIR: local },
+    });
+    let error = "";
+    cli.stderr.on("data", chunk => { error += chunk; });
+    cli.stdout.once("data", () => cli.stdin.end(stub.otp + "\n"));
+    await waitForExit(cli);
+    expect(cli.exitCode, error).toBe(0);
+    const file = join(local, "company-link.json");
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
+    const { cookie } = JSON.parse(readFileSync(file, "utf8"));
+    const headers = { cookie, origin: `https://${HOST}` };
+    expect((await call("/api/company/agents", { headers })).body).toEqual({ agents: [] });
+    expect((await call("/api/bots", { headers })).status).toBe(401);
   });
 
   it("a member address gets a chat-only session; a domain entry welcomes the whole company", async () => {

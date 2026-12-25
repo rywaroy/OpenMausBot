@@ -89,8 +89,10 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
     return true;
   }
   sessions.clearFailures(source);
+  const companyLink = !app && body?.companyLink === true;
   const issued = sessions.issue({
-    label: label.trim() || labelFromUserAgent(req.headers["user-agent"]), scopes: verified.scopes, userId: verified.userId, email: verified.email,
+    companyLink: companyLink ? true : undefined,
+    label: label.trim() || labelFromUserAgent(req.headers["user-agent"]), scopes: companyLink ? ["client"] : verified.scopes, userId: verified.userId, email: verified.email,
     ...(app ? { installation: installation as string } : {}),
   });
   if (app) {
@@ -99,6 +101,6 @@ export async function emailSignInRoute(deps: EmailSignInRouteDeps, req: Incoming
   }
   const secure = requestOrigin(req)?.startsWith("https://") === true;
   res.setHeader("set-cookie", serializeSessionCookie(deps.cookieName, issued.token, { secure, maxAgeSeconds: cookieMaxAgeSeconds(issued.session) }));
-  json(res, 200, { session: issued.session, environment: deps.environment() });
+  json(res, 200, { ...(companyLink ? { companyLink } : {}), session: issued.session, environment: deps.environment() });
   return true;
 }
