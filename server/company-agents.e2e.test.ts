@@ -74,6 +74,19 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   expect(otherTurn).not.toContain("Search handbook");
   expect(docs.calls).toEqual([{ name: "search", arguments: { query: question } }]);
   expect(await history(origin, bot.activeTaskId)).not.toContain(question);
+  const localDirectory = url + "/api/bots/" + owner.id + "/directory";
+  const pin = await fetch(localDirectory, { method: "PUT", headers: { origin: url, "content-type": "application/json" },
+    body: JSON.stringify({ target: "remote-company-" + bot.id, saved: true }) });
+  expect(pin.status).toBe(200);
+  const saved = async () => (await fetch(localDirectory + "?saved=1&refresh=1")).json();
+  expect(await saved()).toMatchObject({ total: 1, entries: [{ name: "Handbook", saved: true }] });
+  const settings = origin + "/api/bots/" + bot.id + "/company-service";
+  const publish = (enabled: boolean) => fetch(settings, { method: "PUT", headers: { origin, "content-type": "application/json" },
+    body: JSON.stringify({ enabled, capabilities: ["Search benefits"] }) });
+  expect((await publish(false)).status).toBe(200);
+  expect(await saved()).toMatchObject({ total: 0 });
+  expect((await publish(true)).status).toBe(200);
+  expect(await saved()).toMatchObject({ total: 1, entries: [{ capabilities: ["Search benefits"] }] });
   const ask = () => fetch(endpoint, { method: "POST", headers, body: JSON.stringify({ botId: bot.id, message: question }) });
   docs.setTools([{ name: "search", annotations: { readOnlyHint: false } }]);
   expect((await ask()).status).toBe(403);

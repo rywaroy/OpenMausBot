@@ -1,9 +1,11 @@
+import { dimension, embed } from "./directory-embedding.ts";
+import type { localIndex } from "./directory-sync.ts";
 import type { DirectoryEntry, DirectoryQuery, DirectoryPage } from "../shared/company-directory.ts";
 
 const normalize = (text: string) => text.normalize("NFKC").toLowerCase();
 
-export function searchDirectory(entries: DirectoryEntry[], input: DirectoryQuery): DirectoryPage {
-  const { query, kind, owner, offset, limit } = input;
+function lexicalMatches(entries: DirectoryEntry[], input: DirectoryQuery) {
+  const { query, kind, owner } = input;
   const words = normalize(query).split(/\s+/).filter(Boolean);
   const matches: { entry: DirectoryEntry; score: number }[] = [];
   for (const row of entries) {
@@ -30,9 +32,55 @@ export function searchDirectory(entries: DirectoryEntry[], input: DirectoryQuery
         }
         else { score = -1; break; }
       }
-      if (score >= 0) matches.push({ entry: { ...row, capabilities }, score });
+      if (score >= 0) matches.push({ entry: { ...row, capabilities }, score: words.length ? score / words.length : 0 });
     }
   }
-  if (words.length) matches.sort((a, b) => b.score - a.score);
+  return matches;
+}
+
+export function searchDirectory(entries: DirectoryEntry[], input: DirectoryQuery): DirectoryPage {
+  const { offset, limit } = input;
+  const matches = lexicalMatches(entries, input);
+  if (input.query) matches.sort((a, b) => b.score - a.score);
   return { entries: matches.slice(offset, offset + limit).map(m => m.entry), total: matches.length };
+}
+
+export async function searchLocal(index: ReturnType<typeof localIndex>, input: DirectoryQuery): Promise<DirectoryPage> {
+  const rows = [...index.rows.values()].filter(({ entry }) => !input.savedOnly || (entry.target && index.saved.has(entry.target)));
+  const keyword = lexicalMatches(rows.map(r => r.entry), input);
+  const exact = keyword.some(({ entry }) => normalize(entry.name) === normalize(input.query) || entry.owner?.email === input.query);
+  const semantic = index.semantic && input.kind !== "person" && !!input.query && !exact && (input.semantic || !keyword.length);
+  const ranked = new Map<string, { entry: DirectoryEntry; score: number }>();
+  function add(entry: DirectoryEntry, score: number, similarity?: number) {
+    const saved = entry.kind === "company" && !!entry.target && index.saved.has(entry.target);
+    const key = JSON.stringify([entry.kind, entry.target ?? entry.owner?.email, input.kind === "capability" && entry.capabilities[0]]);
+    const prior = ranked.get(key);
+    const match = !input.query ? undefined : similarity === undefined ? "keyword" : prior?.entry.match === "keyword" ? "hybrid" : "semantic";
+    const total = score + (saved ? 0.045 : 0) - (entry.online === false ? 3 : 0);
+    if (prior && prior.score >= total) {
+      if (match === "hybrid") Object.assign(prior.entry, { similarity, match });
+      return;
+    }
+    ranked.set(key, { entry: { ...entry, saved, match, similarity }, score: total });
+  }
+  for (const { entry, score } of keyword) {
+    const exactName = normalize(entry.name) === normalize(input.query) || entry.owner?.email === input.query;
+    add(entry, !input.query ? 0 : exactName ? 2 : 0.55 + score * 0.065);
+  }
+  if (semantic) {
+    const query = await embed(input.query);
+    for (const { entry, vectors } of rows) {
+      if (entry.kind === "person" || (input.owner && entry.owner?.email !== input.owner)) continue;
+      if (input.kind !== "all" && input.kind !== "capability" && input.kind !== entry.kind) continue;
+      for (let i = 0; i < vectors.length; i += dimension) {
+        let score = 0;
+        for (let j = 0; j < dimension; j++) score += query[j]! * vectors[i + j]!;
+        if (score < 0.55) continue;
+        add({ ...entry, capabilities: [entry.capabilities[i / dimension]!] }, score, Number(score.toFixed(3)));
+      }
+    }
+  }
+  const ordered = [...ranked.values()].sort((a, b) => b.score - a.score);
+  const entries = ordered.slice(input.offset, input.offset + input.limit).map(r => r.entry);
+  return { entries, total: ranked.size, semantic: index.semantic };
 }

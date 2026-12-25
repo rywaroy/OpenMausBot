@@ -1,13 +1,13 @@
-import { ArrowLeft, ArrowUpRight, Bot, Building2, ChevronRight, Compass, Search, UserRound, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Bot, Building2, ChevronRight, Compass, Search, Star, UserRound, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { DirectoryEntry, DirectoryPage, DirectoryQuery } from "../../shared/company-directory";
+import type { DirectoryEntry, DirectoryPage } from "../../shared/company-directory";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { t } from "@/lib/i18n";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { api } from "@/state/api";
 
-const tabs = ["all", "company", "person", "agent", "capability"] as const;
+const tabs = ["all", "favorites", "company", "person", "agent", "capability"] as const;
 const icons = { person: UserRound, company: Building2, agent: Bot };
 const pageSize = 20;
 type Props = { botId: string; start: (prompt: string) => void };
@@ -29,7 +29,7 @@ function DirectoryDialog({ botId, start, close }: Props & { close: () => void })
   const dialog = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   useModalDialog(dialog, close);
-  const [kind, setKind] = useState<DirectoryQuery["kind"]>("all");
+  const [kind, setKind] = useState<(typeof tabs)[number]>("all");
   const [query, setQuery] = useState("");
   const [owner, setOwner] = useState<DirectoryEntry["owner"]>();
   const [offset, setOffset] = useState(0);
@@ -37,21 +37,37 @@ function DirectoryDialog({ botId, start, close }: Props & { close: () => void })
   const [page, setPage] = useState<DirectoryPage>();
   const [offline, setOffline] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [pinning, setPinning] = useState(false);
+  const path = "/api/bots/" + botId + "/directory";
+  const pin = async (entry: DirectoryEntry) => {
+    setPinning(true);
+    try {
+      await api(path, { method: "PUT", body: JSON.stringify({ target: entry.target, saved: !entry.saved }) });
+      setOffset(0);
+      setRetry(n => n + 1);
+    } catch {
+      setOffline(true);
+    } finally {
+      setPinning(false);
+    }
+  };
   useEffect(() => { input.current?.focus(); }, [owner]);
   useEffect(() => {
     const control = new AbortController();
     const { signal } = control;
     setOffline(false);
     setPage(undefined);
-    const params = new URLSearchParams({ kind: owner ? "agent" : kind, query, offset: String(offset), limit: String(pageSize) });
+    const params = new URLSearchParams({ kind: owner ? "agent" : kind === "favorites" ? "company" : kind, query, offset: String(offset), limit: String(pageSize) });
+    if (kind === "favorites") params.set("saved", "1");
+    if (!query && !offset) params.set("refresh", "1");
     if (owner) params.set("owner", owner.email);
     const timer = window.setTimeout(() => {
-      void api<DirectoryPage>("/api/bots/" + botId + "/directory?" + params, { signal })
+      void api<DirectoryPage>(path + "?" + params, { signal })
         .then(data => { if (!signal.aborted) setPage(data); })
         .catch(() => { if (!signal.aborted) setOffline(true); });
     }, query ? 180 : 0);
     return () => { window.clearTimeout(timer); control.abort(); };
-  }, [botId, kind, owner, query, offset, retry]);
+  }, [path, kind, owner, query, offset, retry]);
 
   const choose = (entry: DirectoryEntry) => {
     if (entry.kind === "person") {
@@ -92,27 +108,36 @@ function DirectoryDialog({ botId, start, close }: Props & { close: () => void })
         {offline ? <div className="flex flex-col items-center gap-3 p-8 text-sm text-ink-secondary" role="alert">
           {t("plans.offline")}<button className="ui-button" onClick={() => setRetry(n => n + 1)}>{t("sidebar.people.retry")}</button>
         </div> : !page || !page.entries.length ? <p role="status" className="p-8 text-center text-sm text-ink-secondary">
-          {t(!page ? "discover.loading" : owner && !query ? "discover.noAgents" : "discover.empty")}
+          {t(!page ? "discover.loading" : owner && !query ? "discover.noAgents" : kind === "favorites" && !query ? "discover.noSaved" : "discover.empty")}
         </p> : page.entries.map((entry, index) => {
           const Icon = icons[entry.kind];
           const person = entry.kind === "person";
           const label = entry.owner ? (person ? [entry.owner.department, entry.owner.email].filter(Boolean).join(" · ") : entry.owner.name) : t("discover.company");
-          return <button key={index} onClick={() => choose(entry)}
-            className="group flex w-full items-center gap-3 rounded-xl px-3 py-3 text-start hover:bg-control focus-visible:bg-control">
-            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-hairline bg-card text-ink-secondary"><Icon size={19} /></span>
-            <span className="min-w-0 grow">
-              <span className="flex flex-wrap items-baseline gap-x-2">
-                <span className="min-w-0 truncate text-sm font-medium">{entry.name}</span>
-                <span className="truncate text-xs text-ink-secondary">{label}</span>
+          const pinLabel = t(entry.saved ? "discover.unpin" : "discover.pin", { name: entry.name });
+          return <div key={index} className="flex items-center gap-1">
+            <button onClick={() => choose(entry)} disabled={!person && entry.online === false}
+              className="group flex min-w-0 grow disabled:opacity-60 items-center gap-3 rounded-xl px-3 py-3 text-start hover:bg-control focus-visible:bg-control">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-hairline bg-card text-ink-secondary"><Icon size={19} /></span>
+              <span className="min-w-0 grow">
+                <span className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="min-w-0 truncate text-sm font-medium">{entry.name}</span>
+                  <span className="truncate text-xs text-ink-secondary">{label}</span>
+                  {entry.online === false && <span className="text-xs text-ink-secondary">{t("discover.offline")}</span>}
+                  {(entry.match === "semantic" || entry.match === "hybrid") && <span className="text-xs text-ink-secondary">{t("discover.semantic")}</span>}
+                </span>
+                <span className="mt-0.5 block break-words text-[13px] text-ink-secondary">{person ? t("discover.view") : entry.capabilities.join(" · ")}</span>
               </span>
-              <span className="mt-0.5 block break-words text-[13px] text-ink-secondary">{person ? t("discover.view") : entry.capabilities.join(" · ")}</span>
-            </span>
-            {person ? <ChevronRight className="shrink-0 text-ink-tertiary" size={16} /> : <ArrowUpRight className="shrink-0 text-ink-tertiary group-hover:text-ink" size={16} />}
-          </button>;
+              {person ? <ChevronRight className="shrink-0 text-ink-tertiary" size={16} /> : <ArrowUpRight className="shrink-0 text-ink-tertiary group-hover:text-ink" size={16} />}
+            </button>
+            {entry.kind === "company" && <button title={pinLabel} aria-label={pinLabel} aria-pressed={entry.saved} disabled={pinning}
+              className="ui-icon-button me-1 shrink-0 text-ink-secondary aria-pressed:text-ink" onClick={() => void pin(entry)}>
+              <Star size={17} fill={entry.saved ? "currentColor" : "none"} />
+            </button>}
+          </div>;
         })}
       </div>
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-hairline px-5 py-3 text-xs text-ink-secondary">
-        <span>{t("discover.hint")}</span>
+        <span>{t(kind === "favorites" ? "discover.savedHelp" : page?.semantic ? "discover.local" : "discover.hint")}</span>
         {page && page.total > pageSize && <div className="flex shrink-0 items-center gap-2">
           <button disabled={!offset} className="ui-button ui-button-sm" onClick={() => setOffset(offset - pageSize)}>{t("discover.prev")}</button>
           {1 + offset / pageSize} / {Math.ceil(page.total / pageSize)}

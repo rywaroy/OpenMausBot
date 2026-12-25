@@ -13,6 +13,26 @@ const engine = cfg.instances.dshNewApi;
 if (engine?.driver !== "customAcp") throw new Error("Configure the dshNewApi instance before provisioning.");
 const modelSelection = { instanceId: "dshNewApi", model: "agent-default" };
 const store = new Store(() => modelSelection, undefined, () => "customAcp", "zh");
+const finance = {
+  name: "财务 Agent",
+  description: "境外差旅费用制度查询，员工海外公务旅行的酒店住宿报销标准、限额及所需凭证（示例制度）",
+  soul: "仅根据本次查询返回的制度回答。开头明确标注演示制度，保留原币种、适用范围、报销条件和条款编号。缺少适用条款就说明缺少依据，禁止猜测。",
+  tool: "expense_policy",
+};
+if (role === "company" && process.argv.includes("--add-finance")) {
+  const path = join(dir, "company-services.json");
+  const services: { botId: string }[] = JSON.parse(readFileSync(path, "utf8"));
+  if (!cfg.mcpServers?.["company-travel"] || store.bots.some(bot => bot.name === finance.name)) {
+    throw new Error("Use a provisioned company workspace without a finance agent.");
+  }
+  const { tool, ...profile } = finance;
+  const bot = store.createBot({ ...profile, modelSelection, visibility: "everyone" }, { seedMessages: false });
+  store.patchBot(bot.id, { mcpServers: ["company-travel"] });
+  const lookup = { server: "company-travel", tool };
+  writeFileAtomic(path, JSON.stringify([...services, { botId: bot.id, capabilities: [finance.description], textOnlyAcp: true, lookup }], null, 2), { mode: 0o600 });
+  console.log("Published", bot.name, bot.id);
+  process.exit(0);
+}
 const upgrade = role === "personal" && process.argv.includes("--upgrade");
 if (!upgrade && !store.needsSeed()) throw new Error("Provisioning requires an empty workspace.");
 cfg.language = "zh";
@@ -27,13 +47,14 @@ const patch = join(dir, "dsh-services.yml");
 const disabled = ["plugin-manager", "bash", "pwsh", "fs", "fs-search", "jobs", "agent-team", "subagent-control", "subagent", "subagent-fork", "workflow", "web", "skill", "working-directory"];
 writeFileSync(patch, disabled.map(name => "- id: tool-" + name + "\n  disabled: true\n").join(""), { mode: 0o600 });
 if (role === "company") {
-  const desk = create("企业服务台", "企业公共 Agent 使用说明", "指导同事从个人工作区联系翻译、天气、机票 Agent。介绍服务范围，提醒同事在个人工作区提交请求。");
+  const desk = create("企业服务台", "企业公共 Agent 使用说明", "指导同事从个人工作区联系翻译、天气、机票、财务 Agent。介绍服务范围，提醒同事在个人工作区提交请求。");
   store.patchBot(desk.id, { defaultBot: {}, welcomed: true, mcpServers: [] });
   store.setChiefOfStaff(desk.id);
   const tools = "company-travel";
   cfg.mcpServers[tools] = { type: "http", url: "http://127.0.0.1:" + (process.env.OMB_COMPANY_TOOLS_PORT ?? 8910) + "/mcp", enabled: true, headers: {} };
   engine.config.cli += ' --patch "' + patch + '"';
   const services = [
+    { ...finance, queryInstruction: undefined },
     { name: "翻译 Agent", description: "多语翻译与商务润色", soul: "根据用户指定的目标语言翻译。保留专有名词、数字和格式。只输出译文，除非用户要求解释。" },
     { name: "天气 Agent", description: "实时天气与七日预报", soul: "根据 Open-Meteo 的实际查询结果回答，注明城市、日期和来源。缺少地点时询问城市。没有数据的日期请明确说明。", tool: "forecast",
       queryInstruction: "Extract one city name only. Return ? if missing." },

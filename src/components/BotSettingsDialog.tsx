@@ -76,7 +76,7 @@ export function BotSettingsDialog({ bot, overlay = false }: {
   const teamName = useTeamName();
   const showsVault = useShowsBotVault();
   const placed = isPlaceId(bot.id);
-  const sharing = useStoreSelector(s => s.config?.capabilitySharing);
+  const sharing = useStoreSelector(s => s.config?.capabilitySharing && (s.config.companyDirectory || !bot.defaultBot));
   const sections = BOT_SECTIONS
     .filter(entry => entry.id !== "sharing" || (sharing && ownerOrAdmin && !placed))
     .filter((entry) => entry.id !== "slack" || slackUrl !== null)

@@ -8,8 +8,9 @@ department or capability. Use spaces to combine keywords. Open a person
 to see their agents. Choosing an agent adds a draft to your own Personal
 Agent conversation. You can also ask your assistant directly.
 
-The Personal Agent uses `search_directory` on demand. The company server
-filters visible records before ranking and paging results. The tool returns
+The Personal Agent handles ordinary requests itself and prefers capable local
+teammates for the owner's work. For internal policy or another person's data
+it uses `search_directory` to find the relevant source. The tool returns
 up to six matches per call. The dialog shows twenty per page. `list_bots`
 continues to list the original local and linked teammates. Company agents
 receive a standalone question via `coordinate_bots`. For another employee’s
@@ -27,6 +28,39 @@ history nor private assistant IDs are sent to the caller.
   their own conversation. Answer the prompt with “确认” or “拒绝” (or “yes”
   or “no”). Both approvals are required before either side applies the action.
   The computers must be running to receive requests and apply decisions.
+
+## Local directory search
+
+Install dependencies with `pnpm install`. On both the company host and the
+employee computer, run the following once before starting OpenMausBot.
+
+```sh
+node scripts/install-directory-model.ts
+```
+
+This installs the pinned INT8 BGE small Chinese model and tokenizer under
+`~/.cache/openmausbot/bge-small-zh-v1.5`. For an offline installation pass
+a folder containing `tokenizer.json`, `tokenizer_config.json` and
+`model_int8.onnx` as the first argument. The installer checks the file hashes.
+Set `OMB_EMBEDDING_DIR` for both installation and runtime to change the path.
+Restart after installing. Without matching models, search uses keywords.
+
+The company server filters entries by member access and caches one vector
+per agent name and capability description. The employee app checks for a
+new directory version at startup and every 15 seconds. It downloads changed
+entries by hash and removes withdrawn entries from its local SQLite index.
+The server checks access again when an agent is called.
+
+Names and keywords are matched locally. For an unknown provider the assistant
+can ask for `semantic: true`. Search also tries vectors when keywords miss.
+Exact names, people-only searches and browsing skip query embedding. The CPU
+model loads on first use. Directory sync sends versions and keys. The chosen
+Personal Agent model still processes your message, and the selected provider
+receives the delegated task.
+
+Click the star beside a company agent in **Discover** to save it under
+**Saved** (已加入) for this company session. Saving gives relevant results
+a small ranking bonus. The service still runs on the company server.
 
 ## Connect employees
 
@@ -145,6 +179,16 @@ The sample stores submitted reports in `published-reports.json`, keyed by
 date. A new submission for the same date replaces that entry.
 
 The launcher also runs the travel MCP server on loopback port 8910.
+The finance agent reads a [fictional expense policy](../examples/company-expenses.json)
+through its read-only `expense_policy` tool. Ask “下个月去日本出差，住宿能报销多少钱？”
+to check discovery and delegation. The sample limit is JPY 18,000 per person
+per night including tax (DEMO-FIN-01, section 4.2). To add just this agent to
+an existing stopped DSH company workspace with the travel MCP configured, run
+
+```sh
+OMB_DATA_DIR="$OMB_COMPANY_DIR/company" node scripts/company-workspace.ts company --add-finance
+```
+
 Weather uses Open-Meteo. Flight search produces a Ctrip link for checking
 availability and buying tickets. The private document assistant saves local
 Markdown. Each calendar assistant can read busy times from its owner's
@@ -155,7 +199,7 @@ private events and confirmed meetings through a dedicated stdio MCP tool.
 From a checkout with dependencies installed and Node 24, run
 
 ```sh
-pnpm exec vitest run server/company-agents.e2e.test.ts server/email-signin.test.ts
+pnpm exec vitest run server/company-directory.test.ts server/company-agents.e2e.test.ts server/email-signin.test.ts
 ```
 
 The tests start temporary servers and use a fake model, an HTTP MCP knowledge
@@ -177,8 +221,12 @@ removes its own data when it closes.
    `generateText` support (Claude or OpenAI Chat) or a dedicated text-only
    ACP profile as described below. Configure its instructions
    and member visibility, and get its ID from `openmausbot bots`.
-4. Save an array in `company-services.json` under the server's `OMB_DATA_DIR`
-   (default `~/.openmausbot`). Replace the sample IDs with the bot IDs.
+4. Initialize `company-services.json` under the server's `OMB_DATA_DIR`
+   (default `~/.openmausbot`) with `[]` on a fresh server. In the company
+   workspace an administrator can publish a service, edit its descriptions
+   (one per line) or unpublish in **Capabilities and sharing**. Configure
+   read-only MCP lookups in the file. The editor preserves these bindings.
+   For file-based setup replace the sample IDs below with the bot IDs.
 
 ```json
 [

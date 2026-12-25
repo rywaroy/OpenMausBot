@@ -1,3 +1,4 @@
+import { writeFileAtomic } from "../atomic.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -7,13 +8,15 @@ import type { McpServerSpec } from "../contracts.ts";
 import type { BotRecord } from "../store.ts";
 import type { SideJobs } from "../side-jobs.ts";
 import { redactSecretsInText } from "../redact.ts";
+import { batchQuery, companyIndex } from "../directory-sync.ts";
 import { searchDirectory } from "../company-directory.ts";
 import { directoryQuery, type DirectoryEntry } from "../../shared/company-directory.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 
+const capabilities = z.array(z.string().trim().min(1).max(100)).min(1).max(12);
 const services = z.array(z.object({
   botId: z.string().regex(/^[\w-]{1,128}$/),
-  capabilities: z.array(z.string().trim().min(1).max(100)).min(1).max(12),
+  capabilities, enabled: z.boolean().optional(),
   textOnlyAcp: z.literal(true).optional(),
   lookup: z.object({ server: z.string().min(1), tool: z.string().min(1), queryInstruction: z.string().trim().min(1).max(600).optional() }).strict().optional(),
 }).strict());
@@ -36,25 +39,50 @@ export function companyAgentRoutes(deps: {
   mounted(bot: BotRecord): Record<string, McpServerSpec>;
   jobs: SideJobs;
 }): RouteHandler {
+  const index = companyIndex(deps.dataDir);
   const file = join(deps.dataDir, "company-services.json");
   return async ({ method, path, url, res, auth, json, readBody, req }) => {
+    const settings = /^\/api\/bots\/([\w-]+)\/company-service$/.exec(path);
+    if (settings && existsSync(file)) {
+      if (!auth.scopes.includes("admin") || (auth.kind !== "loopback" && auth.kind !== "session")) return json(res, 403, { error: "Owner access required." });
+      const bot = deps.bot(settings[1]!);
+      if (!bot || bot.hidden || bot.home || bot.defaultBot) return json(res, 404, { error: "Agent unavailable." });
+      const input = method === "PUT" ? z.object({ enabled: z.boolean(), capabilities }).safeParse(await readBody(req, 8192)) : undefined;
+      const records = services.parse(JSON.parse(readFileSync(file, "utf8")));
+      const existing = records.find(r => r.botId === bot.id);
+      if (method === "GET") return json(res, 200, {
+        enabled: !!existing && existing.enabled !== false,
+        capabilities: existing?.capabilities ?? [bot.description?.slice(0, 100) || bot.name],
+        lookup: existing?.lookup?.tool,
+      });
+      if (!input?.success) return json(res, 400, { error: "Invalid service." });
+      if (existing) Object.assign(existing, input.data);
+      else records.push({ botId: bot.id, ...input.data, textOnlyAcp: true });
+      writeFileAtomic(file, JSON.stringify(records, null, 2), { mode: 0o600 });
+      return json(res, 200, { ok: true });
+    }
     if (path !== "/api/company/agents") return PASS;
     const email = auth.kind === "session" && auth.session.email;
     if (!email) return json(res, 403, { error: "Sign in with your company email." });
     const published = existsSync(file) ? services.parse(JSON.parse(readFileSync(file, "utf8"))) : [];
     const visible = published.flatMap(service => {
       const bot = deps.bot(service.botId);
-      if (!bot || bot.hidden || bot.home || bot.defaultBot || !deps.visible(email, bot.id)) return [];
+      if (service.enabled === false || !bot || bot.hidden || bot.home || bot.defaultBot || !deps.visible(email, bot.id)) return [];
       return [{ bot, service }];
     });
-    if (method === "GET" && url.searchParams.has("directory")) {
+    if (url.searchParams.has("index") || (method === "GET" && url.searchParams.has("directory"))) {
       const input = directoryQuery.safeParse(Object.fromEntries(url.searchParams));
       if (!input.success) return json(res, 400, { error: "Invalid directory query." });
       const entries: DirectoryEntry[] = visible.map(({ bot, service }) => ({
-        kind: "company", name: bot.name, target: "remote-company-" + bot.id, capabilities: service.capabilities,
+        kind: "company", name: bot.name, online: deps.available(bot), target: "remote-company-" + bot.id, capabilities: service.capabilities,
       }));
       if (auth.kind === "session" && auth.session.companyLink === "people" && input.data.kind !== "company") {
         entries.push(...deps.people(email));
+      }
+      if (url.searchParams.has("index")) {
+        const batch = method === "POST" ? batchQuery.safeParse(await readBody(req, 32768)) : undefined;
+        if (batch && !batch.success) return json(res, 400, { error: "Invalid index request." });
+        return json(res, 200, await index(entries, url.searchParams.get("index")!, batch?.data.keys));
       }
       return json(res, 200, searchDirectory(entries, input.data));
     }

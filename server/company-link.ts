@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { directoryPage, type DirectoryQuery } from "../shared/company-directory.ts";
+import { localIndex } from "./directory-sync.ts";
+import { searchLocal } from "./company-directory.ts";
+import type { DirectoryQuery } from "../shared/company-directory.ts";
 import type { Appointment } from "../shared/personal-plans.ts";
 import type { Mailbox, PeerAction } from "./peer-exchange.ts";
 import { z } from "zod";
@@ -27,10 +29,10 @@ export type CompanyLink = ReturnType<typeof connectCompany>;
 
 export function loadCompanyLink(dataDir: string) {
   const file = join(dataDir, "company-link.json");
-  if (existsSync(file)) return connectCompany(JSON.parse(readFileSync(file, "utf8")));
+  if (existsSync(file)) return connectCompany(JSON.parse(readFileSync(file, "utf8")), dataDir);
 }
 
-export function connectCompany(config: unknown) {
+export function connectCompany(config: unknown, dataDir?: string) {
   const { origin, cookie, people } = credentials.parse(config);
   const peers = new Map<string, CompanyPeer>();
   async function request(signal: AbortSignal, body?: object, path = "agents") {
@@ -42,16 +44,24 @@ export function connectCompany(config: unknown) {
     if (!response.ok) throw new Error(`Company agent request failed (HTTP ${response.status}).`);
     return response.json();
   }
+  const index = localIndex(dataDir, { origin, cookie }, (version, keys) =>
+    request(AbortSignal.timeout(30000), keys && { keys }, "agents?index=" + version));
   const exchange = people ? async (action?: PeerAction) => await request(AbortSignal.timeout(8000), action, "exchanges?active") as Mailbox : undefined;
   const members = () => request(AbortSignal.timeout(5000), undefined, "exchanges?directory") as Promise<Mailbox>;
   return {
     exchange, members,
     people: people ? async () => await request(AbortSignal.timeout(8000), undefined, "people") as { items: { booked?: Appointment }[] } : undefined,
     get: (id: string) => peers.get(id),
-    async search(input: DirectoryQuery) {
-      const params = new URLSearchParams({ directory: "1" });
-      for (const [key, value] of Object.entries(input)) params.set(key, String(value));
-      const page = directoryPage.parse(await request(AbortSignal.timeout(5000), undefined, "agents?" + params));
+    sync: index.refresh,
+    async pin(target: string, saved: boolean) {
+      if (!index.ready) await index.refresh();
+      if (![...index.rows.values()].some(({ entry }) => entry.kind === "company" && entry.target === target)) return false;
+      index.pin(target, saved);
+      return true;
+    },
+    async search(input: DirectoryQuery, refresh = false) {
+      if (!index.ready || refresh) await index.refresh();
+      const page = await searchLocal(index, input);
       for (const row of page.entries) {
         if (row.kind !== "company" || !row.target) continue;
         const id = row.target.slice("remote-".length);

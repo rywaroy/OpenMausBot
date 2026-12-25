@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -11,6 +12,10 @@ createServer(async (req, res) => {
   if (req.headers.host !== "127.0.0.1:" + port || req.headers.origin) return res.writeHead(403).end();
   if (req.url !== "/mcp" || req.method !== "POST") return res.writeHead(405).end();
   const server = new McpServer({ name: "company-travel", version: "1.0.0" });
+  server.registerTool("expense_policy", {
+    description: "Read the published sample travel expense policy, including its scope and reference.",
+    annotations: { readOnlyHint: true }, inputSchema: { query: z.string() },
+  }, () => text(JSON.parse(readFileSync(new URL("../examples/company-expenses.json", import.meta.url), "utf8"))));
   server.registerTool("forecast", { ...options, description: "Current weather and seven-day forecast for a city. Supply only the city name." }, async ({ query }) => {
     const signal = AbortSignal.timeout(15000);
     const location = await fetch("https://geocoding-api.open-meteo.com/v1/search?language=zh&count=1&name=" + encodeURIComponent(query), { signal });

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, BookOpen, ChevronRight, Plug, RefreshCw } from "lucide-react";
 import type { CapabilitySource, Publication, SharingCatalog, ToolRef } from "../../../shared/capability-sharing";
+import { useStoreSelector } from "@/state/store-select";
 import { api } from "@/state/api";
 import { t } from "@/lib/i18n";
 
@@ -9,6 +10,11 @@ const label = "block space-y-1.5 text-[13px] font-medium text-ink";
 const same = (a: ToolRef, b: ToolRef) => a.server === b.server && a.tool === b.tool;
 
 export function CapabilitySharing({ botId }: { botId: string }) {
+  const personal = useStoreSelector(s => s.config?.companyDirectory);
+  return personal ? <PersonalSharing botId={botId} /> : <CompanyService botId={botId} />;
+}
+
+function PersonalSharing({ botId }: { botId: string }) {
   const path = "/api/bots/" + botId + "/sharing";
   const [data, setData] = useState<SharingCatalog>();
   const [draft, setDraft] = useState<Publication>();
@@ -132,6 +138,54 @@ export function CapabilitySharing({ botId }: { botId: string }) {
     <div className="flex flex-wrap justify-end gap-2">
       {existing && <button className="ui-button text-danger" onClick={() => void save(existing, true)}>{t("caps.revoke")}</button>}
       <button className="ui-button ui-button-primary" disabled={invalid} onClick={() => void save({ ...draft, approval: write || draft.approval })}>{t(saving ? "caps.saving" : existing ? "caps.update" : "discover.publish")}</button>
+    </div>
+  </fieldset>;
+}
+
+function CompanyService({ botId }: { botId: string }) {
+  const path = "/api/bots/" + botId + "/company-service";
+  type Service = { enabled: boolean; capabilities: string[]; lookup?: string };
+  const [service, setService] = useState<Service>();
+  const [description, setDescription] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    void api<Service>(path).then(data => {
+      setService(data);
+      setDescription(data.capabilities.join("\n"));
+    }).catch(e => setError(e.message));
+  }, [path]);
+  if (!service) return <p role="status">{error || t("discover.loading")}</p>;
+  const capabilities = description.split("\n").map(line => line.trim()).filter(Boolean);
+  const save = async (enabled: boolean) => {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    const next = { ...service, enabled, capabilities: enabled ? capabilities : service.capabilities };
+    try {
+      await api(path, { method: "PUT", body: JSON.stringify({ enabled, capabilities: next.capabilities }) });
+      setService(next);
+      setDescription(next.capabilities.join("\n"));
+      setNotice(t(enabled ? "discover.published" : "discover.unpublished"));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <fieldset disabled={busy} className="min-w-0 space-y-3 text-sm">
+    <p className="text-ink-secondary">{t("discover.companyHelp")}</p>
+    <label className={label}><span>{t("caps.description")}</span>
+      <textarea className={field} rows={5} value={description} onChange={e => setDescription(e.target.value)} />
+    </label>
+    {service.lookup && <p className="text-ink-secondary">MCP · {service.lookup}</p>}
+    {error && <p role="alert" className="text-danger">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
+    <div className="flex flex-wrap justify-end gap-2">
+      {service.enabled && <button className="ui-button text-danger" onClick={() => void save(false)}>{t("caps.revoke")}</button>}
+      <button className="ui-button ui-button-primary" disabled={!capabilities.length || capabilities.length > 12 || capabilities.some(s => s.length > 100)}
+        onClick={() => void save(true)}>{t(service.enabled ? "caps.update" : "discover.publish")}</button>
     </div>
   </fieldset>;
 }

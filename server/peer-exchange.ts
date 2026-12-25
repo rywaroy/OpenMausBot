@@ -43,6 +43,8 @@ export function createPeerExchange(dir: string) {
   const roster = join(dir, "company-people.json");
   const directory = z.array(z.object({ name: text, email: z.string().email().toLowerCase(), department: z.string().trim().min(1).optional() }));
   const grants = new Map<string, Extract<PeerAction, {kind: "publish"}>["grants"]>();
+  const lastSeen = new Map<string, number>();
+  const online = (email: string) => Date.now() - (lastSeen.get(email) ?? 0) < 30_000;
   const tasks: Exchange[] = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
   const readMembers = () => directory.parse(JSON.parse(readFileSync(roster, "utf8")));
   type Member = z.infer<typeof directory>[number];
@@ -64,12 +66,12 @@ export function createPeerExchange(dir: string) {
       const capabilities: string[] = [];
       for (const g of visible(member, owner.email)) {
         const target = g.direct ? base + "." + g.id : g.agent ? base + ".agent-" + g.agent : base;
-        const entry = agents.get(target) ?? { kind: "agent", name: g.agentName ?? g.description, owner, target, capabilities: [] };
+        const entry = agents.get(target) ?? { kind: "agent", name: g.agentName ?? g.description, owner, online: online(owner.email), target, capabilities: [] };
         entry.capabilities.push(g.description);
         agents.set(target, entry);
         if (!g.direct) capabilities.push(g.description);
       }
-      rows.push({ kind: "person", name: owner.name, owner, target: capabilities.length ? base : undefined, capabilities });
+      rows.push({ kind: "person", name: owner.name, owner, online: online(owner.email), target: capabilities.length ? base : undefined, capabilities });
       rows.push(...agents.values());
     }
     return rows;
@@ -97,8 +99,11 @@ export function createPeerExchange(dir: string) {
       if (tasks[i]!.expires < Date.now() && !tasks[i]!.selected) tasks.splice(i, 1);
     }
     const involved = (x: Exchange) => x.from === email || x.to === email;
-    if (a?.kind === "publish") grants.set(email, a.grants);
-    else if (a?.kind === "invoke") {
+    if (a?.kind === "publish") {
+      grants.set(email, a.grants);
+      lastSeen.set(email, Date.now());
+    } else if (a?.kind === "invoke") {
+      if (!online(a.to)) return json(res, 403, { error: "Capability unavailable." });
       const available = contacts.some(m => m.email === a.to) && visible(member, a.to).some(g =>
         a.capability ? g.direct && g.id === a.capability : !g.direct && (!a.agent || g.agent === a.agent));
       if (!available || (a.capability && a.offer) || tasks.some(x => x.id === a.id) || (a.mode !== "read") !== !!a.offer)

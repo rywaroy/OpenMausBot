@@ -1,0 +1,42 @@
+import { expect, it, vi } from "vitest";
+import { directoryQuery, type DirectoryEntry } from "../shared/company-directory.ts";
+import { searchLocal } from "./company-directory.ts";
+import { localIndex } from "./directory-sync.ts";
+import { embed } from "./directory-embedding.ts";
+
+vi.mock("./directory-embedding.ts", () => ({
+  dimension: 2, embeddingVersion: "fixture", embed: vi.fn(async () => Float32Array.of(1, 0)),
+}));
+
+it("syncs changes without sending the query and prioritizes saved agents only among relevant providers", async () => {
+  const rows = new Map<string, { entry: DirectoryEntry; vectors: string[] }>();
+  function add(key: string, name: string, score: number) {
+    const vector = Float32Array.of(score, Math.sqrt(1 - score * score));
+    rows.set(key, {
+      entry: { kind: "company", name, target: "remote-company-" + key, capabilities: [name] },
+      vectors: [Buffer.from(vector.buffer).toString("base64")],
+    });
+  }
+  add("a", "Travel costs", 0.81);
+  add("b", "Expenses", 0.8);
+  add("c", "Booking", 0.3);
+  const fetchIndex = vi.fn(async (_version: string, keys?: string[]) => keys
+    ? keys.map(key => ({ key, ...rows.get(key) }))
+    : { version: rows.has("d") ? "v2" : "v1", model: "fixture", keys: [...rows.keys()] });
+  const index = localIndex(undefined, { origin: "test", cookie: "session" }, fetchIndex);
+  await index.refresh();
+  expect(fetchIndex).toHaveBeenCalledTimes(2);
+  const search = async (query: string) => (await searchLocal(index, directoryQuery.parse({ query }))).entries.map(e => e.name);
+  expect(await search("Expenses")).toEqual(["Expenses"]);
+  expect(embed).not.toHaveBeenCalled();
+  index.pin("remote-company-c", true);
+  expect(await search("酒店住宿标准")).toEqual(["Travel costs", "Expenses"]);
+  index.pin("remote-company-b", true);
+  expect(await search("酒店住宿标准")).toEqual(["Expenses", "Travel costs"]);
+  expect(fetchIndex).toHaveBeenCalledTimes(2);
+  rows.delete("a");
+  add("d", "New policy", 0.95);
+  await index.refresh();
+  expect(fetchIndex).toHaveBeenLastCalledWith("v2", ["d"]);
+  expect(await search("酒店住宿标准")).toEqual(["New policy", "Expenses"]);
+});
