@@ -9,11 +9,12 @@ to see their agents. Choosing an agent adds a draft to your own Personal
 Agent conversation. You can also ask your assistant directly.
 
 The Personal Agent handles ordinary requests itself and prefers capable local
-teammates for the owner's work. For internal policy or another person's data
-it uses `search_directory` to find the relevant source. The tool returns
-up to six matches per call. The dialog shows twenty per page. `list_bots`
-continues to list the original local and linked teammates. Company agents
-receive a standalone question via `coordinate_bots`. For another employee’s
+teammates for the owner's work. In a private owner conversation it sees
+saved company agents alongside local teammates, both in its instructions and
+in `list_bots`. It can delegate directly with `coordinate_bots` using the
+saved ID. For an unknown provider or another person's data it calls
+`search_directory`. The tool returns up to six matches per call.
+The dialog shows twenty per page. For another employee’s
 data the caller uses `use_capability` with the exact returned target. A
 specialist target limits selection to that agent on the provider’s device.
 The target checks the authenticated reader, chooses an authorized private
@@ -59,8 +60,12 @@ Personal Agent model still processes your message, and the selected provider
 receives the delegated task.
 
 Click the star beside a company agent in **Discover** to save it under
-**Saved** (已加入) for this company session. Saving gives relevant results
-a small ranking bonus. The service still runs on the company server.
+**Saved** (已加入) for this company session. The locally stored ID, name,
+capability descriptions and availability are included on subsequent owner
+turns, including after a restart. A direct call skips directory search and
+query embedding. Saving also gives relevant search results a small ranking
+bonus. Removing the star removes the agent from the known roster. Execution
+and credentials stay on the company server.
 
 ## Connect employees
 
@@ -221,12 +226,48 @@ removes its own data when it closes.
    `generateText` support (Claude or OpenAI Chat) or a dedicated text-only
    ACP profile as described below. Configure its instructions
    and member visibility, and get its ID from `openmausbot bots`.
-4. Initialize `company-services.json` under the server's `OMB_DATA_DIR`
-   (default `~/.openmausbot`) with `[]` on a fresh server. In the company
-   workspace an administrator can publish a service, edit its descriptions
-   (one per line) or unpublish in **Capabilities and sharing**. Configure
-   read-only MCP lookups in the file. The editor preserves these bindings.
-   For file-based setup replace the sample IDs below with the bot IDs.
+4. Enable the MCP servers and Skills on the bot. In **Capabilities and sharing**,
+   the agent's model suggests descriptions and tool dependencies. Check the
+   desired capabilities, review the selected tools and publish. Choosing a
+   Skill also selects its suggested read-only dependencies. Review each write
+   tool explicitly. Publishing one allows members to make changes using the
+   company's account without individual administrator approval.
+5. Use the same screen to edit or withdraw a service. Review and republish
+   after changing a Skill, tool schema or MCP connection. The host checks
+   published revisions before executing tools. It stores the publication in
+   `company-services.json` under the server's data directory.
+
+### Try a separate document library
+
+Create a bot named 资料库助手 with a DSH profile and a description of its
+research role. Enable the [example stdio MCP](../examples/company-library/server.ts)
+using Node 24 and absolute paths. Pass the server script as the first argument
+and each shareable Markdown file as a separate argument. For example, from
+the repository root the equivalent command is
+
+```sh
+node "$PWD/examples/company-library/server.ts" "$PWD/docs/company-agents.md" "$PWD/docs/verification/README.md"
+```
+
+Install and enable [library-research](../examples/company-library/SKILL.md).
+Publish the Skill with `list_documents` and `read_document`. On an employee
+computer, star the new agent and ask the Personal Agent “请查企业技术资料库，核对能力目录的同步频率和安装本地向量模型的命令，附文档出处。”
+The library lists its configured documents, reads the relevant ID and cites
+the matching section. The paths passed at installation determine exactly
+which documents this MCP can read.
+
+### Execution and file configuration
+
+The server runs a separate request with the published bot's instructions,
+model and selected SKILL.md files. Its model chooses operations and arguments
+from the published schemas and can use results in subsequent steps. The host
+handles stdio or remote MCP calls. The model can also ask a published service
+visible to the original employee for a missing piece of information. A helper
+can use read-only tools and cannot delegate again. Each agent has up to eight
+model decisions within the request's shared two-minute deadline.
+
+Existing file-based services can use a fixed read-only lookup. Example
+`company-services.json` with placeholder IDs:
 
 ```json
 [
@@ -244,8 +285,8 @@ removes its own data when it closes.
 
 Each directory read and query checks the file and the bot's current visibility.
 Remove an entry to unpublish it. Personal, hidden and linked bots are excluded.
-A service runs a fresh text generation using the bot's instructions and model.
-OpenMausBot passes no chat history, agent tools or files. The server books usage against
+The host sends an isolated task and keeps local chat histories private.
+The server books usage against
 the bot and caller email. The question and reply stay out of the bot's shared
 chat. Model and MCP providers receive the inputs required for their calls.
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, BookOpen, ChevronRight, Plug, RefreshCw } from "lucide-react";
-import type { CapabilitySource, Publication, SharingCatalog, ToolRef } from "../../../shared/capability-sharing";
+import type { CompanyService as Service, CompanySource, CapabilitySource, Publication, SharingCatalog, ToolRef } from "../../../shared/capability-sharing";
 import { useStoreSelector } from "@/state/store-select";
 import { api } from "@/state/api";
 import { t } from "@/lib/i18n";
@@ -144,27 +144,62 @@ function PersonalSharing({ botId }: { botId: string }) {
 
 function CompanyService({ botId }: { botId: string }) {
   const path = "/api/bots/" + botId + "/company-service";
-  type Service = { enabled: boolean; capabilities: string[]; lookup?: string };
+  const [sources, setSources] = useState<CompanySource[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [unavailable, setUnavailable] = useState<string[]>([]);
+  const [analyzing, setAnalyzing] = useState(true);
+  const [revision, setRevision] = useState(0);
   const [service, setService] = useState<Service>();
   const [description, setDescription] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   useEffect(() => {
-    void api<Service>(path).then(data => {
+    const control = new AbortController();
+    const { signal } = control;
+    setAnalyzing(true);
+    setNotice("");
+    setError("");
+    const load = async () => {
+      const data = await api<Service>(path, { signal });
       setService(data);
       setDescription(data.capabilities.join("\n"));
-    }).catch(e => setError(e.message));
-  }, [path]);
+      const scan = await api<{ sources: CompanySource[]; unavailable: string[] }>(path + (revision ? "?refresh" : ""), {
+        method: "POST", body: "{}", signal,
+      });
+      setSources(scan.sources);
+      setUnavailable(scan.unavailable);
+      setSelected(scan.sources.filter(s => data.bindings.some(b => b.id === s.id && b.revision === s.revision)).map(s => s.id));
+    };
+    void load().catch(e => { if (!signal.aborted) setError(e.message); })
+      .finally(() => { if (!signal.aborted) setAnalyzing(false); });
+    return () => control.abort();
+  }, [path, revision]);
   if (!service) return <p role="status">{error || t("discover.loading")}</p>;
   const capabilities = description.split("\n").map(line => line.trim()).filter(Boolean);
+  const stale = service.bindings.some(b => !sources.some(s => b.id === s.id && b.revision === s.revision));
+  const toggle = (source: CompanySource, checked: boolean) => {
+    const ids = new Set(selected);
+    if (checked) {
+      ids.add(source.id);
+      for (const ref of source.suggested) {
+        const tool = sources.find(s => s.mcp && same(s.mcp, ref) && s.readOnly);
+        if (tool) ids.add(tool.id);
+      }
+    } else ids.delete(source.id);
+    setSelected([...ids]);
+    const line = (source.name + " · " + source.description).slice(0, 100);
+    const other = capabilities.filter(c => c !== line);
+    setDescription((checked ? [...other, line] : other).join("\n"));
+  };
   const save = async (enabled: boolean) => {
     setBusy(true);
     setError("");
     setNotice("");
-    const next = { ...service, enabled, capabilities: enabled ? capabilities : service.capabilities };
+    const bindings = sources.filter(s => selected.includes(s.id)).map(({ id, revision }) => ({ id, revision }));
+    const next = { ...service, enabled, capabilities: enabled ? capabilities : service.capabilities, bindings: enabled ? bindings : service.bindings };
     try {
-      await api(path, { method: "PUT", body: JSON.stringify({ enabled, capabilities: next.capabilities }) });
+      await api(path, { method: "PUT", body: JSON.stringify({ enabled, capabilities: next.capabilities, bindings: next.bindings }) });
       setService(next);
       setDescription(next.capabilities.join("\n"));
       setNotice(t(enabled ? "discover.published" : "discover.unpublished"));
@@ -175,16 +210,31 @@ function CompanyService({ botId }: { botId: string }) {
     }
   };
   return <fieldset disabled={busy} className="min-w-0 space-y-3 text-sm">
+    <div className="flex items-center justify-between gap-2">
+      <p role="status" className="text-ink-secondary">{analyzing ? t("caps.analyzing") : t("caps.summary", { count: sources.length, live: service.enabled ? service.bindings.length : 0 })}</p>
+      <button className="ui-button ui-button-sm shrink-0" disabled={analyzing} onClick={() => setRevision(v => v + 1)}><RefreshCw size={14} />{t("caps.refresh")}</button>
+    </div>
+    {unavailable.map(name => <p key={name} className="text-ink-secondary">{t("caps.offline", { name })}</p>)}
+    {!analyzing && stale && <p role="alert" className="text-danger">{t("caps.changed")}</p>}
+    {!analyzing && sources.map(s => <label key={s.id} className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-hairline bg-card p-3">
+      <input type="checkbox" checked={selected.includes(s.id)} className="mt-1 shrink-0" onChange={e => toggle(s, e.target.checked)} />
+      <span className="min-w-0 space-y-1 break-words">
+        <span className="block font-medium">{s.name}</span>
+        <span className="block text-[13px] text-ink-secondary">{s.description}</span>
+        <span className="block text-xs text-ink-tertiary">{s.skill ? "Skill · " + s.skill : "MCP · " + s.mcp!.server + " / " + s.mcp!.tool}</span>
+        {s.readOnly === false && <span className="block text-xs text-danger">{t("discover.write")}</span>}
+      </span>
+    </label>)}
     <p className="text-ink-secondary">{t("discover.companyHelp")}</p>
     <label className={label}><span>{t("caps.description")}</span>
-      <textarea className={field} rows={5} value={description} onChange={e => setDescription(e.target.value)} />
+      <textarea className={field} disabled={analyzing} rows={3} value={description} onChange={e => setDescription(e.target.value)} />
     </label>
     {service.lookup && <p className="text-ink-secondary">MCP · {service.lookup}</p>}
     {error && <p role="alert" className="text-danger">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     <div className="flex flex-wrap justify-end gap-2">
       {service.enabled && <button className="ui-button text-danger" onClick={() => void save(false)}>{t("caps.revoke")}</button>}
-      <button className="ui-button ui-button-primary" disabled={!capabilities.length || capabilities.length > 12 || capabilities.some(s => s.length > 100)}
+      <button className="ui-button ui-button-primary" disabled={analyzing || !capabilities.length || capabilities.length > 12 || capabilities.some(s => s.length > 100)}
         onClick={() => void save(true)}>{t(service.enabled ? "caps.update" : "discover.publish")}</button>
     </div>
   </fieldset>;

@@ -1,3 +1,4 @@
+import { connectCompany } from "./company-link.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -50,7 +51,7 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   writeFileSync(plan, JSON.stringify({
     [owner.id]: { script: [
       { key: "ask", match: ["LOOKUP-JOB"], steps, reply: "Looking it up." },
-      { key: "finish", match: ["HANDBOOK-RESULT"], reply: "LOOKUP-FINAL" },
+      { key: "finish", match: ["HANDBOOK-RESULT"], steps: [{ tool: "search_directory", arguments: { query: "handbook" } }], reply: "LOOKUP-FINAL" },
     ] },
     [other.id]: { steps: [{ tool: "list_bots", arguments: {} }, { ...steps[1], expectError: true }], reply: "LOOKUP-REFUSED" },
   }));
@@ -66,7 +67,7 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   };
   await send(owner.id, owner.threadId);
   await expect.poll(() => history(url, owner.threadId), { timeout: hostTimeout(15_000) }).toContain("LOOKUP-FINAL");
-  expect(readFileSync(plan + ".evidence.jsonl", "utf8")).toContain("Search handbook");
+  expect(readFileSync(plan + ".evidence.jsonl", "utf8").split("\n").filter(line => line.includes("Search handbook"))).toHaveLength(2);
   await send(other.id, other.activeTaskId);
   await expect.poll(() => history(url, other.activeTaskId), { timeout: hostTimeout(15_000) }).toContain("LOOKUP-REFUSED");
   const otherTurn = readFileSync(plan + ".evidence.jsonl", "utf8").split("\n").find(line => line && JSON.parse(line).botId === other.id);
@@ -211,4 +212,56 @@ it("restricts published capabilities and requires two distinct owner approvals",
   expect((await fetch(path + "/" + record.id, { method: "DELETE", headers })).status).toBe(200);
   expect((await ada({ ...order, id: crypto.randomUUID(), capability: record.id })).status).toBe(403);
   expect(forms.calls).toEqual([]);
+}, hostTimeout(60_000));
+
+it("publishes selected MCP operations, resolves saved agents on startup and consults another visible service", async ({ onTestFinished }) => {
+  const docs = await startFakeHttpMcp({ tools: [{ name: "lookup", annotations: { readOnlyHint: true },
+    inputSchema: { type: "object", properties: { record: { type: "integer" } } } }] });
+  onTestFinished(() => docs.close());
+  const email = "member@example.test";
+  let token = "";
+  const server = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, (config, dir) => {
+    config.signIn = { members: [email] };
+    config.mcpServers = { archive: { type: "http", url: docs.url, headers: {}, enabled: true } };
+    config.instances.claude.environment = { FAKE_CLAUDE_TEXT_ROUTES: join(dir, "routes.json") };
+    const sessions = new SessionRegistry({ file: join(dir, "sessions.json"), emailScopes: () => ["client"] });
+    token = sessions.issue({ companyLink: true, email, label: "Employee", scopes: ["client"] }).token;
+    sessions.close();
+  });
+  onTestFinished(() => server.close());
+  const { url: origin, dataDir } = server.info;
+  const create = async (name: string) => (await runControlOmb(["new-bot", "--name", name, "--url", origin]) as { bot: { id: string } }).bot.id;
+  const primary = await create("Archives");
+  const helper = await create("Editor");
+  writeFileSync(join(dataDir, "routes.json"), JSON.stringify({
+    "Name these capabilities": JSON.stringify({ items: [{ index: 0, name: "Read", description: "Read one record" }] }),
+    "EDITOR-RESULT": JSON.stringify({ action: "answer", answer: "COMBINED" }),
+    "remote execution recorded": JSON.stringify({ action: "ask", id: "remote-company-" + helper, question: "EDIT-SUBTASK" }),
+    "EDIT-SUBTASK": JSON.stringify({ action: "answer", answer: "EDITOR-RESULT" }),
+    "READ-REQUEST": JSON.stringify({ action: "tool", index: 0, args: { record: 42 } }),
+  }));
+  const admin = (id: string, method: string, body: object) => fetch(origin + "/api/bots/" + id + "/company-service", {
+    method, headers: { origin, "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  const { sources } = await (await admin(primary, "POST", {})).json() as { sources: { id: string; revision: string; description: string }[] };
+  expect(sources).toMatchObject([{ description: "Read one record" }]);
+  const settings = { capabilities: ["Read records"], bindings: sources, enabled: true };
+  expect((await admin(primary, "PUT", settings)).status).toBe(200);
+  const editing = { capabilities: ["Edit"], enabled: true };
+  expect((await admin(helper, "PUT", editing)).status).toBe(200);
+  const cookie = sessionCookieName(Number(new URL(origin).port), loadEnvironmentId(dataDir)) + "=" + token;
+  const connect = () => connectCompany({ origin, cookie }, dataDir);
+  await connect().pin("remote-company-" + primary, true);
+  const link = connect();
+  expect(link.savedAgents()).toMatchObject([{ name: "Archives", description: "Read records" }]);
+  const agent = link.get("company-" + primary)!;
+  const ask = () => link.query(agent, "READ-REQUEST", AbortSignal.timeout(15000));
+  expect(await ask()).toBe("COMBINED");
+  expect(docs.calls).toEqual([{ name: "lookup", arguments: { record: 42 } }]);
+  await admin(helper, "PUT", { ...editing, enabled: false });
+  await expect(ask()).rejects.toThrow("404");
+  await admin(primary, "PUT", { ...settings, enabled: false });
+  await link.sync();
+  expect(link.savedAgents()).toEqual([]);
+  expect(link.get(agent.id)).toBeUndefined();
 }, hostTimeout(60_000));

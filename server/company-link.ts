@@ -46,12 +46,22 @@ export function connectCompany(config: unknown, dataDir?: string) {
   }
   const index = localIndex(dataDir, { origin, cookie }, (version, keys) =>
     request(AbortSignal.timeout(30000), keys && { keys }, "agents?index=" + version));
+  function savedAgents() {
+    return [...index.rows.values()].flatMap(({ entry }) =>
+      entry.kind === "company" && entry.target && index.saved.has(entry.target)
+        ? [{ id: entry.target, name: entry.name, description: entry.capabilities.join(" · "), online: entry.online, company: true }]
+        : []);
+  }
   const exchange = people ? async (action?: PeerAction) => await request(AbortSignal.timeout(8000), action, "exchanges?active") as Mailbox : undefined;
   const members = () => request(AbortSignal.timeout(5000), undefined, "exchanges?directory") as Promise<Mailbox>;
   return {
     exchange, members,
     people: people ? async () => await request(AbortSignal.timeout(8000), undefined, "people") as { items: { booked?: Appointment }[] } : undefined,
-    get: (id: string) => peers.get(id),
+    savedAgents,
+    get(id: string): CompanyPeer | undefined {
+      const saved = savedAgents().find(agent => agent.id === "remote-" + id);
+      return saved ? { company: true, id, botId: id.slice("company-".length), name: saved.name } : peers.get(id);
+    },
     sync: index.refresh,
     async pin(target: string, saved: boolean) {
       if (!index.ready) await index.refresh();

@@ -122,7 +122,9 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
     const ownId = (id: string) => id.toLowerCase() === lower || (isIdStart(wanted) && id.toLowerCase().startsWith(lower));
     if (!named || deps.localBots().some((bot) => ownId(bot.id) || foldName(bot.name) === named)) return undefined;
     const matches = deps.teammates.list().filter((teammate) => foldName(teammate.name) === named);
-    return matches.length === 1 ? deps.teammates.get(matches[0]!.id) : undefined;
+    if (matches.length) return matches.length === 1 ? deps.teammates.get(matches[0]!.id) : undefined;
+    const saved = deps.company?.savedAgents().filter(agent => foldName(agent.name) === named);
+    return saved?.length === 1 ? teammateOf(saved[0]!.id) : undefined;
   }
 
   function unsupported(call: CoordinateBotsCall, context: RemoteHandoffContext): string | null {

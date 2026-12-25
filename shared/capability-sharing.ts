@@ -24,3 +24,11 @@ export type SharingCatalog = {
   unavailable: string[];
   stale: string[];
 };
+
+export type CompanySource = CapabilitySource & { revision: string; readOnly?: boolean };
+export type CompanyService = {
+  enabled: boolean;
+  capabilities: string[];
+  lookup?: string;
+  bindings: { id: string; revision: string }[];
+};
