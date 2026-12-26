@@ -104,7 +104,11 @@ Run usage.mjs again after these summaries. It joins DSH session usage with
 thread IDs, assignments and remote request messages. `tokens.json` stores
 per-generation usage and per-case totals. Cached input is part of input.
 Check unmatched steps and missing personal usage before computing averages.
-The [three-round report](REGRESSION-300.md) explains the scoring.
+See the [fixed-version comparison](REGRESSION-V4.md) and the
+[previous three-round report](REGRESSION-300.md) for results and scoring.
+The local notes specialist now uses an explicit tool selection for its
+own MCP server, native tools and collaboration. Existing bot settings
+are unchanged. Use commit 500cc0ea71 for the fixed-version fixture.
 
 For the additional time-preservation check, use
 `run.mjs --only=U06,U07,U08,U09,U10`, followed by `summary.mjs --reruns`.
