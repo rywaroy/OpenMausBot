@@ -197,6 +197,19 @@ describe("needsInputQuestion", () => {
 });
 
 describe("RuntimeCoordinator: the requesting turn and its tree", () => {
+  it("delivers a quick report in the calling turn without resuming it again", async () => {
+    const w = world(() => ({ ok: true, text: "Found the source." }));
+    const { node } = send(w, chief, "gen-1", undefined, builder, "Find it");
+    const reply = w.coordinator.takeReply("gen-1", node.id, () => {});
+    w.coordinator.tick();
+    expect(await reply).toContain("Found the source.");
+    expect(w.coordinator.node(node.id)?.delivered).toBe(true);
+    ended(w, "gen-1");
+    w.coordinator.tick();
+    expect(w.coordinator.node("gen-1")?.status).toBe("completed");
+    expect(w.host.runs).toHaveLength(1);
+  });
+
   it("creates the root under the generation, runs the child with the envelope, and resumes the root with the child's report", async () => {
     const w = world((node) => node.botId === "builder" ? { ok: true, text: "Built it on branch csv-export." } : undefined);
     w.host.levels.builder = { level: "edits", driverKind: "claudeAgent" };

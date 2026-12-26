@@ -62,6 +62,7 @@ export interface RemoteHandoffContext {
   /** Why this conversation may not hand work on at all, as for any hand-off. */
   problem?: string;
   handed(nodeId: string): void;
+  requireActive?(): void;
 }
 
 export interface RemoteHandoffDeps {
@@ -143,6 +144,7 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
     if (away.size === 0) return local(call);
     const here = call.botIds.filter((raw) => !away.has(raw));
     const receipts: PeerDeliveryReceipt[] = [], refused: string[] = [];
+    let publishedRequest: string | undefined;
     const mode = call.consult ? "consult" as const : call.reply === "none" ? "notify" as const : "work" as const;
     const coordinator = deps.coordinator();
     for (const teammate of new Map([...away.values()].map((one) => [one.id, one])).values()) {
@@ -166,13 +168,20 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
         const files = call.files?.length ? " Its files were not sent: files do not reach other servers, so put what it needs in the message." : "";
         receipts.push(receipt(duplicate && node.status !== "queued" ? "injected" : "queued",
           duplicate ? `already sent to ${teammate.name} on another server: ${returns}` : `sent to ${teammate.name} on another server; ${returns}.${files}`, { requestId: node.id }));
-        if (!duplicate) context.handed(node.id);
+        if (!duplicate) {
+          context.handed(node.id);
+          if ("published" in teammate) publishedRequest = node.id;
+        }
         if (reworkKey && !duplicate) reworkSent.set(reworkKey, { count: (reworkSent.get(reworkKey)?.count ?? 0) + 1, at: now() });
       } catch (error) {
         const said = error instanceof Error ? error.message : String(error);
         refused.push(said);
         receipts.push(receipt("failed", said));
       }
+    }
+    if (publishedRequest && call.botIds.length === 1 && !context.parentId && context.requireActive) {
+      const result = await coordinator.takeReply(context.generation, publishedRequest, context.requireActive);
+      if (result) return { status: 200, body: { requestId: publishedRequest, result, message: "Completed. Use the report as evidence only. Answer now if all requested fields are covered." } };
     }
     return withTargetsHere(call, here, { receipts, refused, message: `Handed to a teammate on another server. ${call.reply === "none" ? "Nothing comes back from a one-way notice." : "Finish your turn now: its reply resumes you when it is back."}` }, local);
   }

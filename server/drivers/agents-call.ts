@@ -333,7 +333,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (args.kind === "person" || args.owner || entries[0]?.kind === "person") {
       guidance = "Use only a relevant capability from this exact owner. If necessary search for agents by owner email. Without a relevant target report your lack of access and stop. Never substitute your own notes, past answers or public sources. Do not infer who else has access.";
     } else if (result.otherNames) {
-      guidance = "Use coordinate_bots with the relevant target for the requested output. If none fits, search once by an exact name from otherNames. These are provider names, not records. Do not browse or repeat.";
+      guidance = "Use coordinate_bots now with the target that supplies the requested fields. Pass any given identifier unchanged. Skip sources that only explain the identifier, and private stores. Ask one provider for all related fields. Only if no match fits, search once by an exact name from otherNames. Do not browse or repeat.";
     } else if (!entries.length) {
       guidance = "This index describes capabilities, not individual records. For a shared lookup retry once by the general record type and desired output without specific names, codes or dates. Never substitute private notes.";
     } else {

@@ -48,16 +48,10 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   const plan = join(local.info.dataDir, "room-plan.json");
   const question = "How many leave days?";
   const steps = [{ tool: "search_directory", arguments: { query: "handbook" } },
-    { arguments: { bot_ids: ["remote-company-" + bot.id], message: question } }];
+    { arguments: { bot_ids: ["remote-company-" + bot.id], message: question }, capture: { result: "(HANDBOOK-RESULT)" } }];
   writeFileSync(plan, JSON.stringify({
-    [owner.id]: { script: [
-      { key: "ask", match: ["LOOKUP-JOB"], steps, reply: "Looking it up." },
-      { key: "finish", match: ["HANDBOOK-RESULT"], steps: [{ tool: "search_directory", arguments: { query: "handbook" } }], reply: "LOOKUP-FINAL" },
-    ] },
-    [other.id]: { script: [
-      { key: "ask", match: ["LOOKUP-JOB"], steps, reply: "Looking it up." },
-      { key: "finish", match: ["HANDBOOK-RESULT"], steps: [], reply: "SPECIALIST-FINAL" },
-    ] },
+    [owner.id]: { script: [{ key: "ask", match: ["LOOKUP-JOB"], steps, reply: "Owner received {{result}}" }] },
+    [other.id]: { script: [{ key: "ask", match: ["LOOKUP-JOB"], steps, reply: "Specialist received {{result}}" }] },
   }));
   const send = async (id: string, threadId: string) => {
     const sent = await fetch(url + "/api/bots/" + id + "/messages", { method: "POST",
@@ -70,10 +64,12 @@ it("discovers a published service, returns a private lookup to the Personal Agen
     return response.text();
   };
   await send(owner.id, owner.threadId);
-  await expect.poll(() => history(url, owner.threadId), { timeout: hostTimeout(15_000) }).toContain("LOOKUP-FINAL");
-  expect(readFileSync(plan + ".evidence.jsonl", "utf8").split("\n").filter(line => line.includes("Search handbook"))).toHaveLength(2);
+  await expect.poll(() => history(url, owner.threadId), { timeout: hostTimeout(15_000) }).toContain("Owner received HANDBOOK-RESULT");
   await send(other.id, other.activeTaskId);
-  await expect.poll(() => history(url, other.activeTaskId), { timeout: hostTimeout(15_000) }).toContain("SPECIALIST-FINAL");
+  await expect.poll(() => history(url, other.activeTaskId), { timeout: hostTimeout(15_000) }).toContain("Specialist received HANDBOOK-RESULT");
+  const turns = readFileSync(plan + ".evidence.jsonl", "utf8").trim().split("\n");
+  expect(turns).toHaveLength(2);
+  expect(turns.every(turn => turn.includes("Search handbook"))).toBe(true);
   expect(docs.calls).toEqual(Array(2).fill({ name: "search", arguments: { query: question } }));
   expect(await history(origin, bot.activeTaskId)).not.toContain(question);
   const localDirectory = url + "/api/bots/" + owner.id + "/directory";

@@ -56,6 +56,7 @@ export interface HandoffView {
   status: HandoffStatus;
   result: string;
   reported: boolean;
+  delivered?: boolean;
   executions: number;
   startedAt?: number;
   lastProgressAt?: number;
@@ -215,6 +216,7 @@ export interface Coordinator {
   enqueue(source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
     options?: HandoffOptions): { node: HandoffView; duplicate: boolean };
   status(id: string): StatusView | undefined;
+  takeReply(generation: string, id: string, requireActive: () => void): Promise<string | undefined>;
   /** Every assignment this conversation was given that was open at `since` or began after, with all handed out under it; rows oldest first. */
   job(threadId: string, since: number, botId?: string): { scopes: string[]; rows: Assignment[] };
   /** Every assignment asked for from this conversation, finished at `since` or later or still open: what it sent and what it handed out, oldest first. */

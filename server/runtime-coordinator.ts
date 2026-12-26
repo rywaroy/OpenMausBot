@@ -107,7 +107,7 @@ export function view(a: Assignment, parent?: Assignment): HandoffView {
   const status: HandoffView["status"] = hostFirstTurn(a) ? "source" : a.status === "needs_input" ? "waiting" : a.status;
   const node: HandoffView = {
     id: a.id, rootId: a.rootId, threadId: a.assignee.destination.threadId, botId: a.assignee.botId, key: a.assignee.botId,
-    text: a.brief, createdAt: a.createdAt, status, result: a.result, reported: a.reportedAt !== undefined, executions: a.executions,
+    text: a.brief, createdAt: a.createdAt, status, result: a.result, reported: a.reportedAt !== undefined, ...(a.delivered ? { delivered: true } : {}), executions: a.executions,
     lastProgressAt: a.lastActivityAt, kind: kindOf(groupId, parent), restarts: a.restarts,
     mode: a.mode, reply: a.reply,
   };
@@ -159,6 +159,7 @@ const JOINED_NOTE = "Another teammate asked this a moment ago, so it was answere
 
 export class RuntimeCoordinator implements Coordinator {
   private readonly host: CoordinatorHost;
+  private readonly replyWaiters = new Map<string, () => void>();
   private readonly handoffLimit: HandoffLimit | undefined;
   private readonly store: RuntimeStore;
   private readonly runtime: Runtime;
@@ -344,6 +345,28 @@ export class RuntimeCoordinator implements Coordinator {
       throw new Error(RUNTIME_DEPTH.test(result.reason) ? DEPTH : result.reason);
     }
     return { node: view(result.assignment, parent), duplicate: result.duplicate };
+  }
+
+  async takeReply(generation: string, id: string, requireActive: () => void): Promise<string | undefined> {
+    await new Promise<void>(resolve => {
+      const timer = setTimeout(resolve, 10_000);
+      this.replyWaiters.set(id, () => { clearTimeout(timer); resolve(); });
+    });
+    this.replyWaiters.delete(id);
+    requireActive();
+    const child = this.store.get(id), parent = this.store.get(generation);
+    if (parent?.status !== "running" || child?.parentId !== generation || child.status !== "completed" || child.reportedAt === undefined) return;
+    const node = view(child, parent), source = this.project(parent);
+    if (this.host.validate(node, source)) return;
+    const report = composeReport(child, this.host.names(node, source));
+    const now = this.now();
+    const items = this.store.inbox({ threadId: source.threadId }, true).filter(i => i.assignmentId === id);
+    this.store.transaction(() => {
+      child.delivered = { at: now };
+      this.store.update(child);
+      this.store.markDelivered(items.map(i => i.id), now);
+    });
+    return report;
   }
 
   status(id: string): StatusView | undefined {
@@ -704,7 +727,10 @@ export class RuntimeCoordinator implements Coordinator {
       run: (a, input, signal) => this.run(a, input, signal),
       park: (a, question, restored) => host.park(this.project(a), question, restored),
       remind: (a, closesAt) => host.remind?.(this.project(a), closesAt),
-      report: (a, parent) => host.report(view(a, parent), parent && this.project(parent)),
+      report: (a, parent) => {
+        host.report(view(a, parent), parent && this.project(parent));
+        this.replyWaiters.get(a.id)?.();
+      },
       changed: rows => {
         const groups = new Set<string>();
         const threads = new Set<string>();

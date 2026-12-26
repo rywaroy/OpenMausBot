@@ -625,8 +625,8 @@ export class Runtime {
     n.result = clip(result.text, RESULT_MAX);
     if (result.kind === "completed" && result.statusOnly) n.statusOnly = true;
     const kids = awaited(this.store.children(n.id));
-    const unseen = live !== undefined && kids.some(c => isTerminal(c) && !live.carried.has(c.id));
-    const outstanding = unseen || kids.some(c => !isTerminal(c)) || awaited(childrenSince(this.store, n)).length > 0;
+    const unseen = live !== undefined && kids.some(c => isTerminal(c) && !c.delivered && !live.carried.has(c.id));
+    const outstanding = unseen || kids.some(c => !isTerminal(c)) || awaited(childrenSince(this.store, n)).some(c => !c.delivered);
     if (outstanding) {
       n.status = "waiting"; n.lastActivityAt = now;
       if (root && unattendedRoot(root)) root.lastActivityAt = now;
