@@ -17,6 +17,14 @@ const people = [...members, ...teams].map(([key, name]) => ({
 }));
 mkdirSync(root);
 mkdirSync(hub);
+const dsh = join(root, "dsh");
+// DSH rewrites profiles/<name>/cordis.yml on every launch. Concurrent boots can read the empty file mid-write.
+writeFileSync(dsh, `#!/bin/sh
+set -eu
+profile=lab-$$
+cp -R "$DSH_HOME/profiles/acp" "$DSH_HOME/profiles/$profile"
+exec "$@" --profile "$profile"
+`, { mode: 0o700 });
 const sessions = new SessionRegistry({ file: join(hub, "sessions.json"), emailScopes: () => ["client"] });
 const cookieName = sessionCookieName(directory[2], loadEnvironmentId(hub));
 save(hub, "company-people.json", people);
@@ -32,8 +40,9 @@ for (const [key, name] of workspaces) {
   for (const file of ["dsh-new-api.yml", "dsh-services.yml"]) copyFileSync(join(source, file), join(dir, file));
   const restricted = readFileSync(join(dir, "dsh-services.yml"), "utf8").split("- id: mcp-resources")[0];
   writeFileSync(join(dir, "limited.yml"), restricted);
-  inst.config.cli = inst.config.cli.replaceAll(source, dir) + ' --patch "' + join(dir, "limited.yml") + '"';
-  inst.config.textOnlyCli = inst.config.textOnlyCli.replaceAll(source, dir);
+  const isolated = cli => `"${dsh}" ` + cli.replace("--profile acp", "").replaceAll(source, dir);
+  inst.config.cli = isolated(inst.config.cli) + ' --patch "' + join(dir, "limited.yml") + '"';
+  inst.config.textOnlyCli = isolated(inst.config.textOnlyCli);
   inst.enabled = true;
   inst.environment = { DSH_HOME: join(dir, ".dsh") };
   const cfg = {
