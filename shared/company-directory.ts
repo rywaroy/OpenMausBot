@@ -4,7 +4,7 @@ export const directoryQuery = z.object({
   query: z.string().trim().max(200).default(""),
   kind: z.enum(["all", "published", "company", "person", "agent", "capability"]).default("all"),
   owner: z.string().email().optional(),
-  semantic: z.boolean().optional(),
+  semantic: z.union([z.boolean(), z.enum(["true", "false"]).transform(value => value === "true")]).optional(),
   savedOnly: z.boolean().optional(),
   offset: z.coerce.number().int().min(0).default(0),
   limit: z.coerce.number().int().min(1).max(40).default(20),

@@ -14,11 +14,12 @@ export const capabilities = z.array(z.string().trim().min(1).max(100)).min(1).ma
 const services = z.array(z.object({
   botId: z.string().regex(/^[\w-]{1,128}$/),
   capabilities, enabled: z.boolean().optional(),
-  textOnlyAcp: z.literal(true).optional(), bindings: z.array(binding).optional(),
+  readFirst: z.string().optional(), textOnlyAcp: z.literal(true).optional(), bindings: z.array(binding).optional(),
   lookup: z.object({ server: z.string().min(1), tool: z.string().min(1), queryInstruction: z.string().trim().min(1).max(600).optional() }).strict().optional(),
 }).strict());
 const settingsInput = z.object({
   enabled: z.boolean(), capabilities,
+  readFirst: z.string().nullable().optional(),
   bindings: z.array(binding.pick({ id: true, revision: true })).optional(),
 });
 export class ServiceError extends Error {
@@ -76,13 +77,21 @@ export function workspaceAgents(deps: CatalogHost & {
     if (!input) return json(res, 200, {
       enabled: !!existing && existing.enabled !== false,
       capabilities: existing?.capabilities ?? [bot.description?.slice(0, 100) || bot.name],
-      lookup: existing?.lookup?.tool,
+      lookup: existing?.lookup?.tool, readFirst: existing?.readFirst,
       bindings: existing?.bindings?.map(({ id, revision }) => ({ id, revision })) ?? [],
     });
     const record = existing ?? { botId: bot.id, capabilities: input.data.capabilities, textOnlyAcp: true as const };
     if (requested) {
       const bindings = current.filter(b => requested.some(r => r.id === b.id && r.revision === b.revision));
       if (bindings.length !== requested.length) return json(res, 409, { error: "Refresh changed capabilities." });
+      const first = input.data.readFirst === undefined ? record.readFirst : input.data.readFirst;
+      const selected = bindings.find(b => b.id === first);
+      const source = selected?.source;
+      if (input.data.readFirst && !source) return json(res, 400, { error: "Select the initial lookup." });
+      if (source && (source.kind !== "mcp" || !source.readOnly || Object.keys(source.inputSchema.properties ?? {}).length)) {
+        return json(res, 400, { error: "The initial lookup must be read-only and take no parameters." });
+      }
+      record.readFirst = selected?.id;
       record.bindings = bindings;
     }
     record.enabled = input.data.enabled;
@@ -118,7 +127,7 @@ export function workspaceAgents(deps: CatalogHost & {
       });
     }
     const reply = await execution.run(bot, writer, message, evidence, service.bindings ?? [], signal, active, {
-      direct: job.direct, canAsk: job.canAsk, ...help,
+      direct: job.direct, canAsk: job.canAsk, readFirst: service.readFirst, ...help,
     });
     if (!active()) throw new ServiceError(404, "Agent unavailable.");
     return reply;

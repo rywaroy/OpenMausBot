@@ -77,6 +77,7 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   expect(docs.calls).toEqual(Array(2).fill({ name: "search", arguments: { query: question } }));
   expect(await history(origin, bot.activeTaskId)).not.toContain(question);
   const localDirectory = url + "/api/bots/" + owner.id + "/directory";
+  expect(await (await fetch(localDirectory + "?query=Handbook&semantic=true")).json()).toMatchObject({ total: 1 });
   const pin = await fetch(localDirectory, { method: "PUT", headers: { origin: url, "content-type": "application/json" },
     body: JSON.stringify({ target: "remote-company-" + bot.id, saved: true }) });
   expect(pin.status).toBe(200);
@@ -218,7 +219,8 @@ it("restricts published capabilities and requires two distinct owner approvals",
 
 it("publishes selected MCP operations, resolves saved agents on startup and consults another visible service", async ({ onTestFinished }) => {
   const docs = await startFakeHttpMcp({ tools: [{ name: "lookup", annotations: { readOnlyHint: true },
-    inputSchema: { type: "object", properties: { record: { type: "integer" } } } }] });
+    inputSchema: { type: "object", properties: { record: { type: "integer" } } } },
+    { name: "snapshot", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {} } }] });
   onTestFinished(() => docs.close());
   const email = "member@example.test";
   let token = "";
@@ -252,8 +254,9 @@ it("publishes selected MCP operations, resolves saved agents on startup and cons
     method, headers: { origin, "content-type": "application/json" }, body: JSON.stringify(body),
   });
   const { sources } = await (await admin(primary, "POST", {})).json() as { sources: { id: string; revision: string; description: string }[] };
-  expect(sources).toMatchObject([{ description: "Read one record" }]);
+  expect(sources[0]).toMatchObject({ description: "Read one record" });
   const settings = { capabilities: ["Read records"], bindings: sources, enabled: true };
+  expect((await admin(primary, "PUT", { ...settings, readFirst: sources[0]!.id })).status).toBe(400);
   expect((await admin(primary, "PUT", settings)).status).toBe(200);
   const editing = { capabilities: ["Edit"], enabled: true };
   expect((await admin(helper, "PUT", editing)).status).toBe(200);
@@ -279,6 +282,9 @@ it("publishes selected MCP operations, resolves saved agents on startup and cons
   const cycle = () => link.query(agent, "CYCLE-REQUEST", AbortSignal.timeout(15000), "shared-task");
   expect((await cycle()).reply).toBe("CYCLE-STOPPED");
   expect((await cycle()).reply).toContain("already delegated");
+  expect((await admin(primary, "PUT", { ...settings, readFirst: sources[1]!.id })).status).toBe(200);
+  expect((await link.query(agent, "SUMMARIZE", AbortSignal.timeout(15000))).reply).toBe("COMBINED");
+  expect(docs.calls.at(-1)).toEqual({ name: "snapshot", arguments: {} });
   await admin(helper, "PUT", { ...editing, enabled: false });
   await expect(ask()).rejects.toThrow("404");
   await admin(primary, "PUT", { ...settings, enabled: false });

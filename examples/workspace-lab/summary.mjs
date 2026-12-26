@@ -1,0 +1,41 @@
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { agents, local } from "./catalog.mjs";
+
+const root = resolve(process.env.LAB);
+const folder = join(root, "results");
+const names = new Map([...agents, local].map(([, key, name]) => [key, name]));
+const rows = [];
+for (const file of readdirSync(folder).filter(f => f.endsWith(".json")).sort()) {
+  const r = JSON.parse(readFileSync(join(folder, file)));
+  const calls = r.activity.flatMap(a => a.trace.filter(e => e.event === "execute"));
+  const visited = [...r.local, ...calls.map(c => c.agent)];
+  const lookup = r.events.filter(e => e.name.endsWith("__search_directory"));
+  const listed = r.events.some(e => e.name.endsWith("__list_bots"));
+  const expected = r.expected.split(" ").filter(k => k && k !== "private").map(k => names.get(k));
+  const same = expected.every(n => visited.includes(n)) && visited.every(n => expected.includes(n));
+  const direct = !lookup.length && !listed;
+  const noDelegation = !r.events.some(e => e.name.endsWith("__coordinate_bots") || e.name.endsWith("__use_capability"));
+  let route = same && !r.jobs.some(job => job.status === "failed");
+  if (r.expected === "private") route &&= noDelegation && lookup.length > 0;
+  else if (!expected.length) route &&= noDelegation && direct;
+  else if (/^[BC]/.test(r.code)) route &&= direct;
+  else if (r.code.startsWith("D")) route &&= lookup.length > 0;
+  const last = r.turns.at(-1);
+  const reads = [];
+  for (const [team, key, name] of [...agents, local]) {
+    const path = join(root, team, key + ".txt.log");
+    const log = existsSync(path) ? path : join(root, key + ".txt.log");
+    if (!visited.includes(name) || !existsSync(log)) continue;
+    for (const line of readFileSync(log, "utf8").trim().split("\n")) {
+      const { operation, at } = JSON.parse(line);
+      if (at >= r.at && at <= last?.at) reads.push({ name, operation, at });
+    }
+  }
+  rows.push({ ...r, expectedNames: expected, route, visited, reads,
+    elapsedMs: last ? last.at - r.at : null, searches: lookup.length, response: last?.text ?? "" });
+}
+const main = rows.filter(r => !r.code.startsWith("H"));
+console.log("Conversations", main.length, "settled", main.filter(r => r.status === "settled").length,
+  "route matched", main.filter(r => r.route).length, "route review", main.filter(r => !r.route).map(r => r.code));
+writeFileSync(join(root, "summary.json"), JSON.stringify(rows, null, 2));

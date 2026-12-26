@@ -384,3 +384,16 @@ Try “Ask our company handbook agent how annual leave is calculated.” The loc
 bot discovers the service by capability and addresses its exact ID. Only the
 question travels to the company service. Each follow-up needs its own context.
 Rooms, scheduled tasks, file transfer and write actions are outside this flow.
+
+### Optional initial evidence
+
+A publisher using `PUT /api/bots/:id/publication` can set `readFirst` to
+the ID of a selected, parameterless, read-only MCP binding in `bindings`.
+The provider runs this lookup on every delegated request before its first
+model decision, including nested requests. The normal revision, tool
+scope and publication checks apply. Use this for small, purpose-specific
+datasets suitable for every caller of the publication. Selecting a tool
+that reads a large or sensitive dataset would pass that result to the
+provider model on every request. Omit the field to preserve the setting
+on the selected binding. Send `null` with the bindings to turn it off.
+The [workspace lab](../examples/workspace-lab/README.md) shows an example.

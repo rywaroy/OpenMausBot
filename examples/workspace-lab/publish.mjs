@@ -1,0 +1,44 @@
+import { agents, favorites, members, runner, teams } from "./catalog.mjs";
+async function connect(port) {
+  const origin = "http://127.0.0.1:" + port;
+  async function api(path, method = "GET", body) {
+    const result = await fetch(origin + "/api/bots" + path, {
+      method, headers: { origin, "content-type": "application/json" }, ...(body && { body: JSON.stringify(body) }),
+    });
+    if (!result.ok) throw Error(path + " " + result.status);
+    return result.json();
+  }
+  const { bots } = await api("?messages=0");
+  return { bots, api };
+}
+await Promise.all(teams.map(async ([team, , port]) => {
+  const { bots, api } = await connect(port);
+  for (const [workspace, key, name] of agents) {
+    if (workspace !== team) continue;
+    const bot = bots.find(b => b.name === name);
+    const path = "/" + bot.id + "/publication";
+    const settings = await api(path);
+    if (settings.enabled && settings.readFirst) continue;
+    const { sources, unavailable } = await api(path, "POST", {});
+    const skill = sources.find(s => s.skill === key + "-records");
+    const tools = sources.filter(s => s.mcp?.server === key);
+    if (!skill || unavailable.length || !tools.some(t => t.mcp.tool === "read_records")) throw Error(name);
+    const bindings = [skill, ...tools].map(({ id, revision }) => ({ id, revision }));
+    await api(path, "PUT", {
+      enabled: true, readFirst: tools.find(t => t.mcp.tool === "read_records").id, capabilities: [...new Set([...settings.capabilities, skill.description.slice(0, 100)])], bindings,
+    });
+    console.log(name, skill.name, tools.map(t => t.mcp.tool));
+  }
+}));
+await new Promise(resolve => setTimeout(resolve, 2500));
+for (const [, , port] of [runner, members[0]]) {
+  const { bots, api } = await connect(port);
+  const dir = "/" + bots.find(b => b.defaultBot).id + "/directory";
+  const { entries, semantic } = await api(dir + "?kind=published&limit=40&refresh=1");
+  console.log(port, entries.length, semantic);
+  for (const key of favorites) {
+    const name = agents.find(a => a[1] === key)[2];
+    const { target } = entries.find(e => e.name === name);
+    await api(dir, "PUT", { target, saved: true });
+  }
+}
