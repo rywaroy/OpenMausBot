@@ -143,6 +143,9 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
     for (const raw of call.botIds) { const teammate = resolve(raw, context.directoryOwner); if (teammate) away.set(raw, teammate); }
     if (away.size === 0) return local(call);
     const here = call.botIds.filter((raw) => !away.has(raw));
+    if (here.length && [...away.values()].some(peer => "published" in peer)) {
+      return { status: 400, body: { error: "Nothing was sent. Local and published agents require separate requests. Send each only its own subtask. Omit private details from published requests." } };
+    }
     const receipts: PeerDeliveryReceipt[] = [], refused: string[] = [];
     let publishedRequest: string | undefined;
     const mode = call.consult ? "consult" as const : call.reply === "none" ? "notify" as const : "work" as const;

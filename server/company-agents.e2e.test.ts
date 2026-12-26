@@ -51,9 +51,12 @@ it("discovers a published service, returns a private lookup to the Personal Agen
     { arguments: { bot_ids: ["remote-company-" + bot.id], message: question }, capture: { result: "(HANDBOOK-RESULT)" } }];
   writeFileSync(plan, JSON.stringify({
     [owner.id]: { script: [{ key: "ask", match: ["LOOKUP-JOB"], steps: [
+      steps[0],
+      { arguments: { bot_ids: [other.id, "remote-company-" + bot.id], message: "Mixed private and shared work" },
+        expectError: true, capture: { split: "(Nothing was sent)" } },
       { tool: "search_directory", arguments: { kind: "person", query: "Robin" } },
       { arguments: { bot_ids: [other.id], message: "Check my own records instead" }, expectError: true, capture: { denied: "(another person)" } },
-      ...steps,
+      steps[1],
     ], reply: "Owner received {{result}}, blocked substitute for {{denied}}" }] },
     [other.id]: { script: [{ key: "ask", match: ["LOOKUP-JOB"], steps, reply: "Specialist received {{result}}" }] },
   }));
