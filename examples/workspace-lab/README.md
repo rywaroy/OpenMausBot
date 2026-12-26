@@ -132,7 +132,8 @@ Run usage.mjs again after these summaries. It joins DSH session usage with
 thread IDs, assignments and remote request messages. `tokens.json` stores
 per-generation usage and per-case totals. Cached input is part of input.
 Check unmatched steps and missing personal usage before computing averages.
-See the [short target, private source and search reuse results](REGRESSION-V9.md),
+See the [ownership, cross-source lookups and evidence report](REGRESSION-V10.md),
+the [short target, private source and search reuse results](REGRESSION-V9.md),
 the [retrieval, latency and resource results](REGRESSION-V8.md),
 the [ownership, compound query and readback results](REGRESSION-V7.md),
 the [intermediate run](REGRESSION-V6.md), the [same-turn reply comparison](REGRESSION-V5.md), the
@@ -140,8 +141,8 @@ the [intermediate run](REGRESSION-V6.md), the [same-turn reply comparison](REGRE
 [previous three-round report](REGRESSION-300.md) for results and scoring.
 The local notes specialist now uses an explicit tool selection for its
 own MCP server, native tools and collaboration. Existing bot settings
-are unchanged. The latest full run used 79e42f30e9, compared with
-8c5d44f519. Its 300-case rounds ran sequentially in three fresh fixtures.
+are unchanged. The latest full run used ed41ca2f6f, compared with
+79e42f30e9. Its 300-case rounds ran sequentially in three fresh fixtures.
 To reproduce the reduced local load on macOS, set `OMB_IDLE_ENGINES_MAX=2`
 for the lab server and `LAB_PARALLEL=3` for run.mjs. Launch the lab and
 runner with `nice -n 8`. Close each fixture before launching the next.
