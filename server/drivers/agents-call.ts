@@ -289,6 +289,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const answer = await apiResponse("/api/internal/coordinate-bots", { method: "POST", body: JSON.stringify({
       groupId: typeof canonical.group_id === "string" && canonical.group_id.trim() ? canonical.group_id.trim() : undefined, botIds: ids, message: canonical.message,
       reason: typeof canonical.reason === "string" && canonical.reason.trim() ? canonical.reason.trim() : undefined,
+      private_source: canonical.private_source,
       rework: canonical.rework,
       thread: canonical.thread, reply: canonical.reply,
       title: typeof canonical.title === "string" && canonical.title.trim() ? canonical.title.trim() : undefined, consult: canonical.consult, inMyFolder: canonical.in_my_folder,
@@ -330,12 +331,16 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const result = await api("/api/internal/search-directory", { method: "POST", body: JSON.stringify(args) });
     const entries = result.entries as DirectoryEntry[];
     let guidance: string;
+    if ((result.reused || result.repeated) && args.kind !== "person" && !args.owner && !entries.some(e => e.kind === "person")) {
+      return { text: JSON.stringify({ reused: result.reused, repeated: result.repeated, entries: entries.map(({ name, target }) => ({ name, target })),
+        guidance: "Same search results. Call a matching target now. No rephrasing or roster checks." }) };
+    }
     if (args.kind === "person" || args.owner || entries[0]?.kind === "person") {
       guidance = "Use only a relevant target from this exact owner. Disambiguate multiple people by email. For a unique owner, shared lists the currently accessible targets. If none fits, state your lack of access for private fields. For separate public fields continue with published providers. 只说我无法访问，勿推断他人权限或改查本人的资料。";
     } else if (!entries.length && !result.otherNames) {
       guidance = "Search by general record type and field names only. Omit values. Skip private stores.";
     } else {
-      guidance = "Use coordinate_bots on the relevant record keeper. Descriptions are examples, not query limits. Try reverse lookups with the supplied value. Ask for all related fields at once. Never check private stores for gaps.";
+      guidance = "Use coordinate_bots with the exact target (@id), never a name or list_bots. Descriptions are examples, not query limits. Try reverse lookups with the supplied value. Ask for all related fields at once. Never check private stores for gaps.";
       if (result.otherNames) guidance += " For an uncovered record type search by exact name from otherNames.";
     }
     return { text: JSON.stringify({ ...result, guidance }) };

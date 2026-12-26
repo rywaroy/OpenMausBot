@@ -11,6 +11,7 @@ export type CoordinateBotsCall = {
   groupId?: string;
   botIds: string[];
   message: string;
+  privateSource?: string;
   reason?: string;
   rework: boolean;
   /** "standing" (the conversation's work thread with each teammate; while a turn runs there, another idle one or a new one,

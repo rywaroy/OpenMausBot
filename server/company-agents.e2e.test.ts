@@ -45,6 +45,9 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   const { bot: other } = await runControlOmb(["new-bot", "--name", "Other", "--url", url]) as { bot: { id: string; activeTaskId: string } };
   const { bots } = await (await fetch(url + "/api/bots?messages=0")).json() as { bots: { id: string; threadId: string; defaultBot?: unknown }[] };
   const owner = bots.find(b => b.defaultBot)!;
+  const marked = await fetch(url + "/api/bots/" + other.id, { method: "PATCH",
+    headers: { origin: url, "content-type": "application/json" }, body: JSON.stringify({ description: "Private journal" }) });
+  expect(marked.status).toBe(200);
   const plan = join(local.info.dataDir, "room-plan.json");
   const question = "How many leave days?";
   const steps = [{ tool: "search_directory", arguments: { query: "handbook" } },
@@ -52,12 +55,14 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   writeFileSync(plan, JSON.stringify({
     [owner.id]: { script: [{ key: "ask", match: ["LOOKUP-JOB"], steps: [
       steps[0],
+      { tool: "search_directory", arguments: { query: "HANDBOOK" }, capture: { cached: "(Same search)" } },
+      { arguments: { bot_ids: [other.id], private_source: "my journal", message: "Look it up" }, expectError: true, capture: { scope: "(Private source)" } },
       { arguments: { bot_ids: [other.id, "remote-company-" + bot.id], message: "Mixed private and shared work" },
         expectError: true, capture: { split: "(Nothing was sent)" } },
       { tool: "search_directory", arguments: { kind: "person", query: "Robin" } },
       { arguments: { bot_ids: [other.id], message: "Check my own records instead" }, expectError: true, capture: { denied: "(another person)" } },
-      steps[1],
-    ], reply: "Owner received {{result}}, blocked substitute for {{denied}}" }] },
+      { ...steps[1], arguments: { bot_ids: ["@d-" + bot.id.slice(0, 8)], message: question } },
+    ], reply: "Owner received {{result}}, blocked substitute for {{denied}}, {{cached}}, {{scope}}" }] },
     [other.id]: { script: [{ key: "ask", match: ["LOOKUP-JOB"], steps, reply: "Specialist received {{result}}" }] },
   }));
   const send = async (id: string, threadId: string) => {
@@ -71,7 +76,7 @@ it("discovers a published service, returns a private lookup to the Personal Agen
     return response.text();
   };
   await send(owner.id, owner.threadId);
-  await expect.poll(() => history(url, owner.threadId), { timeout: hostTimeout(15_000) }).toContain("Owner received HANDBOOK-RESULT, blocked substitute for another person");
+  await expect.poll(() => history(url, owner.threadId), { timeout: hostTimeout(15_000) }).toContain("Owner received HANDBOOK-RESULT, blocked substitute for another person, Same search, Private source");
   await send(other.id, other.activeTaskId);
   await expect.poll(() => history(url, other.activeTaskId), { timeout: hostTimeout(15_000) }).toContain("Specialist received HANDBOOK-RESULT");
   const turns = readFileSync(plan + ".evidence.jsonl", "utf8").trim().split("\n");

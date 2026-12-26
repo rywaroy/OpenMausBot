@@ -7,6 +7,8 @@ import { regression } from "./regression.mjs";
 import { runner } from "./catalog.mjs";
 
 const root = resolve(process.env.LAB);
+const maxParallel = Number(process.env.LAB_PARALLEL ?? 4);
+if (!Number.isInteger(maxParallel) || maxParallel < 1 || maxParallel > 4) throw Error("LAB_PARALLEL must be an integer from 1 to 4.");
 const url = "http://127.0.0.1:" + runner[2];
 const get = async path => (await fetch(url + "/api/" + path)).json();
 const { bots } = await get("bots?messages=0");
@@ -40,6 +42,11 @@ async function measure([code, question, expected, criterion]) {
   const local = jobs.filter(j => j.parent_id).map(j => bots.find(b => b.id === j.assignee_bot_id)?.name).filter(Boolean);
   const events = messages.filter(m => m.tool?.name.startsWith("mcp__")).map(m => ({
     at: m.at, name: m.tool.name, input: m.tool.input, ok: m.tool.ok,
+    ...(m.tool.name.endsWith("__search_directory") && {
+      reused: /"reused":\s*true/.test(m.tool.output),
+      repeated: /"repeated":\s*true/.test(m.tool.output),
+    }),
+    ...(m.tool.ok === false && m.tool.output?.includes("Private source.") && { privateRefusal: true }),
   }));
   const turns = messages.filter(m => m.role === "bot" && m.kind === "text").map(m => ({ at: m.at, text: m.text }));
   const result = { code, question, expected, criterion, taskId, at, status, turns, local, events, activity, jobs };
@@ -50,7 +57,7 @@ async function batch(queue, parallel = 4) {
   const worker = async () => {
     while (queue.length) await measure(queue.shift());
   };
-  await Promise.all(Array.from({ length: parallel }, worker));
+  await Promise.all(Array.from({ length: Math.min(parallel, maxParallel) }, worker));
 }
 if (precision) {
   const codes = ["A06", "I01", "U06", "U07", "U08", "U09", "U10", "C01", "J10", "H04", "T15", "F04",

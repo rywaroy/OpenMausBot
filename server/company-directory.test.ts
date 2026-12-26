@@ -1,3 +1,4 @@
+import { createDirectoryTurn } from "./directory-turn.ts";
 import { expect, it, vi } from "vitest";
 import { directoryQuery, type DirectoryEntry } from "../shared/company-directory.ts";
 import { searchLocal } from "./company-directory.ts";
@@ -53,4 +54,21 @@ it("finds a literal field in a longer query even when its record name is unknown
   const query = directoryQuery.parse({ query: "松林 中心编号 是多少", semantic: true });
   const result = await searchLocal({ rows, semantic: true, saved: new Set() }, query);
   expect(result.entries.map(entry => entry.name)).toEqual(["Archive"]);
+});
+
+it("reuses a directory lookup within one turn and keeps ownership filters separate", async () => {
+  const turn = createDirectoryTurn();
+  const entry: DirectoryEntry = { name: "Archive", kind: "agent", target: "remote-workspace-0123456789", capabilities: ["Search"] };
+  const lookup = vi.fn(async () => ({ entries: [entry], total: 1, semantic: true }));
+  const input = directoryQuery.parse({ query: "Search archive", semantic: true });
+  const first = await turn.search(input, lookup);
+  expect(first.entries[0]?.target).toBe("@d-01234567");
+  expect(turn.targets.get("@d-01234567")).toBe(entry.target);
+  const again = await turn.search({ ...input, query: "search  ARCHIVE" }, lookup);
+  expect(again.reused).toBe(true);
+  const rephrased = await turn.search({ ...input, query: "Archive search" }, lookup);
+  expect(rephrased).toMatchObject({ reused: false, repeated: true });
+  await turn.search({ ...input, owner: "ada@example.test" }, lookup);
+  await createDirectoryTurn().search(input, lookup);
+  expect(lookup).toHaveBeenCalledTimes(4);
 });

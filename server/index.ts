@@ -301,6 +301,7 @@ import { createRoomJobs, parallelRoomJobsEnabled, type RoomRoundLine } from "./h
 import { markGroupThreadUnreadAfterTurn } from "./group-task-state.ts";
 import { createDelegatedLevel } from "./host/delegated-level.ts";
 import { createLiveApprovalMode } from "./host/live-approval.ts";
+import { createDirectoryTurn, privateSource } from "./directory-turn.ts";
 import { directoryInstructions } from "./directory-instructions.ts";
 import { CONSENT_RULE, continuedOrigin, escapeNotes, labelledLine, OUTSIDE, OUTSIDE_EVENT, peerLineText, peerProvenanceNote, quoteInNote, reportNote, requestWorkOrigin, type WorkOrigin } from "./peer-provenance.ts"; import { lineNote, PROVENANCE_PROMPT } from "./provenance-label.ts"; import { openRoomThread } from "./host/room-new-thread.ts"; import { createLivePageWake } from "./host/live-page-wake.ts"; import { createLineLabels } from "./host/line-labels.ts";
 import { decideRoomPost, emptyRoomPostBudget, lastHumanRoomMessageAt, type RoomPostAttempt, type RoomPostBudget } from "./room-post-budget.ts";
@@ -1618,6 +1619,7 @@ type InternalCapability = {
   roomPosts?: number;
   delegatedThisTurn?: Set<string>;
   personTargets?: Set<string>;
+  directory?: ReturnType<typeof createDirectoryTurn>;
   externalRuntime?: ExternalRuntimeGrant;
   /** A Team Cloud member's own connected-apps bridge: their person key. */
   connectorsFor?: string;
@@ -1818,7 +1820,7 @@ function agentsIntegration(
   skillAuthoring: boolean,
   generation: string,
   roomHandoffId?: string,
-  hostFiles = false, automated = false,
+  hostFiles = false, automated = false, directory?: InternalCapability["directory"],
 ) {
   const bot = store.bot(botId), speaking = botForThread(botId, threadId) ?? bot;
   // Only advertises the tools; the routes behind them refuse regardless.
@@ -1826,7 +1828,7 @@ function agentsIntegration(
     voiceNotes: tts.voiceReady(cfg, speaking?.voice) && speaking?.voiceNotes !== false, speech: tts.speechReady(cfg, speaking?.voice), x: Boolean(researchCredential(cfg.treg?.key)), research: researchAvailability.available(), imageGeneration: true, videoGeneration: true, meetings: boat.boatConfigured(cfg), appHosting: hostingCredential() !== null, localVm: localVmAvailability.available(), teammateSkills: liveTeammateSkillsMode() };
   return { ...agentsProxyLaunch(), env: agentsServerEnv({ threadId, bot: bot ?? { id: botId }, room: Boolean(store.groupByThread(threadId)), teamComputer: Boolean(bot && inheritedTeamComputer(bot)), botDriven: automated || botDrivenConversation(store.taskByThread(botId, threadId)), host },
     { generation, depth, skillAuthoring, roomHandoffId, ...(hostFiles && !CLOUD_HOME && !HOSTED_WORKSPACE ? { deliversSavedFiles: true } : {}) },
-    (turn) => mintInternalCapability({ botId, threadId, kind: "agents", createdBots: 0, openedThreads: 0, ...turn }), `http://127.0.0.1:${PORT}`) };
+    (turn) => mintInternalCapability({ botId, threadId, kind: "agents", createdBots: 0, openedThreads: 0, directory, ...turn }), `http://127.0.0.1:${PORT}`) };
 }
 
 const hooksEnabled = () => process.env.OMB_HOOKS !== "0";
@@ -8105,8 +8107,9 @@ async function beginTurn(
       }
       // One reachability rule: a bot is never told about a peer that coordinate_bots would refuse.
       const sectionPeers = personalReach.peers(store.bots, bot, threadId);
+      const directory = workspaceLink && agentsMounted ? createDirectoryTurn() : undefined;
       if (agentsMounted) {
-        integrations.agents = agentsIntegration(bot.id, threadId, commsDepth, skillAuthoring, dispatchClaimId, opts?.coordination?.id, worksInWorkspace, opts?.automationSource !== undefined);
+        integrations.agents = agentsIntegration(bot.id, threadId, commsDepth, skillAuthoring, dispatchClaimId, opts?.coordination?.id, worksInWorkspace, opts?.automationSource !== undefined, directory);
       }
       if (instance.adapter.capabilities.hooks === true && hooksEnabled()) {
         integrations.hooks = hooksIntegration(bot.id, threadId, dispatchClaimId);
@@ -8127,8 +8130,9 @@ async function beginTurn(
         agentTools.some(t => t.name === "coordinate_bots") && agentTools.every(t =>
           ["search_directory", "coordinate_bots", "list_bots", "assignment_status", "use_capability"].includes(t.name));
       const coordinationPrompt = (directoryOnly ? "" : teamPrompt.rules) +
-        (turnDirectory
-          ? directoryInstructions(turnDirectory.savedAgents(bot.defaultBot ? "" : bot.id), agentTools.some(t => t.name === "use_capability"))
+        (turnDirectory && directory
+          ? directoryInstructions(turnDirectory.savedAgents(bot.defaultBot ? "" : bot.id).map(agent => ({ ...agent, id: directory.alias(agent.id) })),
+              agentTools.some(t => t.name === "use_capability"), sectionPeers.filter(p => privateSource(p.description)).map(p => p.name))
           : "") + (integrations.agents ? personalReach.prompt(bot, threadId, sectionPeers) : "") + departmentDirectoryPrompt(bot, sectionPeers, store.sections, departmentWallHost.prompt(bot)) + networkSitesPrompt(CLOUD_TEAM ? networkConnectorStore.list() : []);
       const credentialPrompt = integrations.agents
         ? (directoryOnly ? "" : CREDENTIAL_PROMPT + THREADS_PROMPT + WIDGET_PROMPT) + botLogins.secretsPrompt(bot.id, vaultReaders.turn(threadId))
@@ -13031,14 +13035,14 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (!directoryAllowed || !workspaceLink) return json(res, 403, { error: "Directory discovery requires an owner-initiated private task." });
         const input = directoryQuery.safeParse(await readInternalBody());
         if (!input.success) return json(res, 400, { error: "Invalid directory query." });
-        const page = await workspaceLink.search({
-          ...input.data, kind: directoryOwner ? "published" : input.data.kind, limit: 6, suggestNames: true,
-        }, false, directoryOwner);
+        const directory = internalCapability.directory ??= createDirectoryTurn();
+        const query = { ...input.data, kind: directoryOwner ? "published" as const : input.data.kind, limit: 6, suggestNames: true };
+        const page = await directory.search(query, () => workspaceLink.search(query, false, directoryOwner));
         if (!directoryOwner && (input.data.owner || (input.data.kind === "person" && input.data.query))) {
           const email = input.data.owner ?? (page.total === 1 ? page.entries[0]?.owner?.email : undefined);
           const shared = email ? workspaceLink.sharedBy(email) : [];
           internalCapability.personTargets = new Set(shared.map(entry => entry.target!));
-          return json(res, 200, { ...page, shared });
+          return json(res, 200, { ...page, shared: shared.map(directory.present) });
         }
         return json(res, 200, page);
       }
@@ -13411,6 +13415,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         for (const raw of call.botIds) {
           const resolved = resolveTeammate(store.bots, internalSender, raw, (name) => botLink.explain(name, placesElsewhere), (bot) => (CLOUD_TEAM ? lookedAfterBy(bot, teamHost.personName) : null), { reaches: (bot) => personalReach.listed(internalSender, bot, address.threadId), hides: (bot) => personalReach.hides(internalSender, bot), refusal: (bot) => personalReach.refusal(internalSender, bot, address.threadId) });
           if ("error" in resolved) return refuse(403, resolved.error);
+          if (directoryAllowed && !call.answers && privateSource(store.bot(resolved.id)?.description)) {
+            const origin = turnOrigin(internalCapability);
+            if (origin.kind !== "user" || !call.privateSource || !origin.request.includes(call.privateSource)) {
+              return refuse(403, "Private source. Only for the requester's own records. Cite their exact words in private_source. For shared facts use a published source directly.");
+            }
+          }
           botIds.push(resolved.id); if (resolved.byName) alsoNamed.push(placesElsewhere.alsoNamed(store.bot(resolved.id)?.name ?? ""));
         }
         if (new Set(botIds).size !== botIds.length) return refuse(400, "bot_ids name the same teammate twice — send each teammate once");
@@ -13596,10 +13606,15 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           reply: z.enum(["resume", "none"]).default("resume"),
           consult: z.boolean().default(false),
           inMyFolder: z.boolean().optional(),
+          private_source: z.string().trim().min(1).optional(),
           done_when: z.string().trim().max(1000).optional(), answers: z.string().trim().min(1).max(128).optional(), files: handoffFilesSchema,
         }).safeParse(await readInternalBody());
         if (!parsed.success) return json(res, 400, { error: coordinateTooLong(parsed.error.issues) ?? `Provide 1-4 distinct botIds and a message of 1-${coordinateMessageMax} characters; thread is standing, new or the id of a thread you opened on that teammate, title one line of at most 80 characters, reply is resume or none, consult is a boolean, done_when at most 1000 characters, files at most 5 paths.` });
-        const { groupId, botIds, message, reason, rework, thread, title, reply, consult, inMyFolder, done_when: doneWhen, answers, files: paths } = parsed.data;
+        const { groupId, message, reason, rework, thread, title, reply, consult, inMyFolder, done_when: doneWhen, answers, files: paths } = parsed.data;
+        const botIds = parsed.data.botIds.map(id => internalCapability.directory?.targets.get(id) ?? id);
+        if (directoryAllowed && botIds.some(id => /^@d-/.test(id))) {
+          return json(res, 400, { error: "Unknown directory alias. Use the exact target from this turn." });
+        }
         if (internalCapability.personTargets && botIds.some(id => {
           const peer = remoteHandoff.resolve(id, directoryOwner);
           return !peer || !("published" in peer);
@@ -13607,7 +13622,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return json(res, 403, { error: "Local records cannot answer for another person. Use their shared personal capability or state your lack of access. Keep independent public requests separate." });
         }
         const callRun = activeRoutineRunForThread(internalCapability.threadId) ?? undefined, result = await handoffFiles.coordinate({ paths, answers, senderId: internalSender.id, recipients: botIds.length, saveOne: async (path) => saveTurnFile(internalCapability, internalSender.id, await attachmentVmForTurn(internalCapability), path, undefined, true),
-          send: (files) => coordinateBots({ groupId, botIds, message, reason: reason || undefined, rework, thread, title: title || undefined, reply, consult, inMyFolder, doneWhen: doneWhen || undefined, ...(answers ? { answers } : {}), ...(files ? { files } : {}), ...(thread === "new" ? { oneShot: true as const } : {}) }) }); refusedHandoffs.settled(internalCapability.threadId, internalSender, botIds, result.status, callRun);
+          send: (files) => coordinateBots({ groupId, botIds, message, privateSource: parsed.data.private_source, reason: reason || undefined, rework, thread, title: title || undefined, reply, consult, inMyFolder, doneWhen: doneWhen || undefined, ...(answers ? { answers } : {}), ...(files ? { files } : {}), ...(thread === "new" ? { oneShot: true as const } : {}) }) }); refusedHandoffs.settled(internalCapability.threadId, internalSender, botIds, result.status, callRun);
         return json(res, result.status, result.body);
       } if (method === "POST" && path === "/api/internal/post-to-thread") { const fromRun = personDriven(directRequestOwners.get(internalCapability.threadId)) ? null : activeRoutineRunForThread(internalCapability.threadId), posted = await postToThread(await readInternalBody(), { senderId: internalSender.id, fromThreadId: internalCapability.threadId, store, coordinateBots, prepared: preparedThreads.hidden, kept: (botId, threadId) => keepHandedThread(store, botId, threadId), waitsOn: (threadId) => threadWaitsOn(coordinator, internalCapability.roomHandoffId ?? internalCapability.generation, threadId) }); if (posted.status === 200) automationReports.postedElsewhere(fromRun); return json(res, posted.status, posted.body); }
       if (method === "GET" && path === "/api/internal/room-targets") {
