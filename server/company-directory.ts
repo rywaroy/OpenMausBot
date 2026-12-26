@@ -87,8 +87,10 @@ export async function searchLocal(index: {
         for (let j = 0; j < dimension; j++) score += query[j]! * vectors[i + j]!;
         if (score < 0.55 && terms.length > 1) {
           const text = normalize(entry.name + " " + entry.capabilities[i / dimension]);
-          const hits = terms.filter(word => word.length > 1 && text.includes(word)).length;
-          if (hits >= 2) add({ ...entry, capabilities: [entry.capabilities[i / dimension]!] }, 0.55 + 0.1 * hits / terms.length);
+          const hits = terms.filter(word => word.length > 1 && text.includes(word));
+          if (hits.length >= 2 || hits.some(word => word.length >= 4)) {
+            add({ ...entry, capabilities: [entry.capabilities[i / dimension]!] }, 0.55 + 0.1 * hits.length / terms.length);
+          }
         }
         if (score < 0.55) continue;
         add({ ...entry, capabilities: [entry.capabilities[i / dimension]!] }, score, Number(score.toFixed(3)));

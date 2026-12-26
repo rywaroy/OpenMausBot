@@ -44,3 +44,13 @@ it("syncs changes without sending the query and prioritizes saved agents only am
   expect(fetchIndex).toHaveBeenLastCalledWith("v2", ["d"]);
   expect(await search("酒店住宿标准")).toEqual(["New policy", "Expenses"]);
 });
+
+it("finds a literal field in a longer query even when its record name is unknown", async () => {
+  const rows = new Map([["a", {
+    entry: { kind: "agent" as const, name: "Archive", capabilities: ["按名称查所属中心编号"] },
+    vectors: Float32Array.of(0.32, 0.95),
+  }]]);
+  const query = directoryQuery.parse({ query: "松林 中心编号 是多少", semantic: true });
+  const result = await searchLocal({ rows, semantic: true, saved: new Set() }, query);
+  expect(result.entries.map(entry => entry.name)).toEqual(["Archive"]);
+});

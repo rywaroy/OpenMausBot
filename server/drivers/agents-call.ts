@@ -332,12 +332,11 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     let guidance: string;
     if (args.kind === "person" || args.owner || entries[0]?.kind === "person") {
       guidance = "Use only a relevant target from this exact owner. Disambiguate multiple people by email. For a unique owner, shared lists the currently accessible targets. If none fits, state your lack of access for private fields. For separate public fields continue with published providers. 只说我无法访问，勿推断他人权限或改查本人的资料。";
-    } else if (result.otherNames) {
-      guidance = "Use coordinate_bots now with the target that supplies the requested fields. Pass any given identifier unchanged. Skip sources that only explain the identifier, and private stores. Ask one provider for all related fields. If supplementing an earlier answer, require a capability explicitly covering that missing field. Similar topics alone are insufficient. If none fits, stop and state the gap. Only if no match fits, search once by an exact name from otherNames. Do not browse or repeat.";
-    } else if (!entries.length) {
-      guidance = "This index describes capabilities, not individual records. For a shared lookup retry once by the general record type and desired output without specific names, codes or dates. Never substitute private notes.";
+    } else if (!entries.length && !result.otherNames) {
+      guidance = "Search by general record type and field names only. Omit values. Skip private stores.";
     } else {
-      guidance = "Ranked by similarity only. Use a provider only if its capability covers the REQUESTED OUTPUT. If seeking a missing detail and none covers it, report unknown and stop. Pass any supplied identifier unchanged, without guessing its type or translating it through another provider. For remote-workspace use coordinate_bots with just bot_ids and a concise message. Skip personal stores and status checks.";
+      guidance = "Use coordinate_bots on the relevant record keeper. Descriptions are examples, not query limits. Try reverse lookups with the supplied value. Check every requested field.";
+      if (result.otherNames) guidance += " For an uncovered record type search by exact name from otherNames.";
     }
     return { text: JSON.stringify({ ...result, guidance }) };
   }
