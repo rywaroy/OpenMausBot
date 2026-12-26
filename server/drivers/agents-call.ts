@@ -331,7 +331,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const entries = result.entries as DirectoryEntry[];
     let guidance: string;
     if (args.kind === "person" || args.owner || entries[0]?.kind === "person") {
-      guidance = "Use only a relevant target from this exact owner. Disambiguate multiple people by email. For a unique owner, shared lists the currently accessible targets. If none fits, finish now with only your own lack of access. 只说我无法访问，勿推断他人权限或改查本人的资料。";
+      guidance = "Use only a relevant target from this exact owner. Disambiguate multiple people by email. For a unique owner, shared lists the currently accessible targets. If none fits, state your lack of access for private fields. For separate public fields continue with published providers. 只说我无法访问，勿推断他人权限或改查本人的资料。";
     } else if (result.otherNames) {
       guidance = "Use coordinate_bots now with the target that supplies the requested fields. Pass any given identifier unchanged. Skip sources that only explain the identifier, and private stores. Ask one provider for all related fields. If supplementing an earlier answer, require a capability explicitly covering that missing field. Similar topics alone are insufficient. If none fits, stop and state the gap. Only if no match fits, search once by an exact name from otherNames. Do not browse or repeat.";
     } else if (!entries.length) {
