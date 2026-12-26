@@ -4,7 +4,7 @@ import { resolve, join } from "node:path";
 import { runControlOmb } from "../../scripts/control-omb.ts";
 import { cases, followups, expanded } from "./cases.mjs";
 import { regression } from "./regression.mjs";
-import { sourceChecks, mixedChecks } from "./source-checks.mjs";
+import { sourceChecks, mixedChecks, sourceFollowups } from "./source-checks.mjs";
 import { runner } from "./catalog.mjs";
 
 const root = resolve(process.env.LAB);
@@ -66,6 +66,7 @@ if (process.argv.includes("--sources")) {
   const existing = pool.filter(([code]) => focus.includes(code));
   await batch([...existing, ...sourceChecks], 3);
   await batch([...mixedChecks, ...pool.filter(([code]) => ["O08", "O14", "V17", "C03"].includes(code))], 2);
+  await batch([...sourceFollowups], 2);
 } else if (precision) {
   const codes = ["A06", "I01", "U06", "U07", "U08", "U09", "U10", "C01", "J10", "H04", "T15", "F04",
     "D14", "K06", "O07", "I09", "K07", "K10"];
