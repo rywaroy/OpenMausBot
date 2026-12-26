@@ -104,19 +104,21 @@ Run usage.mjs again after these summaries. It joins DSH session usage with
 thread IDs, assignments and remote request messages. `tokens.json` stores
 per-generation usage and per-case totals. Cached input is part of input.
 Check unmatched steps and missing personal usage before computing averages.
-See the [latest retrieval, latency and resource results](REGRESSION-V8.md),
+See the [short target, private source and search reuse results](REGRESSION-V9.md),
+the [retrieval, latency and resource results](REGRESSION-V8.md),
 the [ownership, compound query and readback results](REGRESSION-V7.md),
 the [intermediate run](REGRESSION-V6.md), the [same-turn reply comparison](REGRESSION-V5.md), the
 [previous fixed-version comparison](REGRESSION-V4.md) and the
 [previous three-round report](REGRESSION-300.md) for results and scoring.
 The local notes specialist now uses an explicit tool selection for its
 own MCP server, native tools and collaboration. Existing bot settings
-are unchanged. The latest full run used 8c5d44f519, compared with
-0bd3441f57. Its 300-case rounds ran sequentially in three fresh fixtures.
+are unchanged. The latest full run used 79e42f30e9, compared with
+8c5d44f519. Its 300-case rounds ran sequentially in three fresh fixtures.
 To reproduce the reduced local load on macOS, set `OMB_IDLE_ENGINES_MAX=2`
-for the lab server and launch the lab and runner with `nice -n 8`. Close
-each fixture before launching the next. The per-group task concurrency
-inside run.mjs was unchanged. The separate 18-case comparisons used the
+for the lab server and `LAB_PARALLEL=3` for run.mjs. Launch the lab and
+runner with `nice -n 8`. Close each fixture before launching the next.
+`LAB_PARALLEL` caps each group's concurrency at 1 to 4 tasks (default 4).
+Serial groups still run one task at a time. The separate 18-case comparisons used the
 default idle engine limit on 0bd3441f57, 31c2d1cfc1 and 8c5d44f519.
 The mixed-recipient check on 7b8209fd71 covers 12 cases in three fresh
 fixtures and is scored separately from the full runs.

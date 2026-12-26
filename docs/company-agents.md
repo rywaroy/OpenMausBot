@@ -22,7 +22,9 @@ requests. Each provider runs its own model, Skills and MCP tools.
    through exactly the same interface as one managed by a department.
 3. Ask a question in your own conversation. In a private owner task,
    `search_directory` returns up to six candidates. Use `coordinate_bots`
-   with the returned `remote-workspace-` target. Each provider can discover
+   with the exact target returned for a published agent. Saved agents and
+   search results share short targets such as `@d-12345678` for this turn.
+   If two targets share a prefix, the second keeps its full ID. Each provider can discover
    other providers and delegate dependencies, including back to a different
    published agent in the original workspace.
 4. Star a public agent to call it directly. **Frequent collaborators**
@@ -34,6 +36,15 @@ requests. Each provider runs its own model, Skills and MCP tools.
    Activity excludes prompts, replies and MCP contents.
 
 ### Private data
+
+For a local agent that holds the owner's personal records, mark its
+description with `私人`, `私有`, `仅本人`, `仅自己`, `private` or `owner-only`.
+In a directory-enabled personal conversation, the assistant must quote
+the relevant words from the user's request in `private_source` when
+delegating to that agent. The server checks the quote against the recorded
+request. The model decides whether the user's intent justifies the lookup.
+This routing rule applies to marked descriptions only. Access to another
+person's data has separate permissions.
 
 For a colleague’s privately shared data, the default assistant uses
 `use_capability` with an exact `remote-person-` target. A
@@ -52,6 +63,12 @@ history nor private assistant IDs are sent to the caller.
   The computers must be running to receive requests and apply decisions.
 
 ## Local directory search
+
+Within a turn, matching queries with the same filters and pagination share
+a lookup. Search text is normalized for Unicode, case and spacing. A changed
+query still runs. When it returns only previously shown public agents with
+unchanged capabilities and online status, the assistant can reuse their
+details and receives just their names and targets in the results list.
 
 Install dependencies with `pnpm install`. On both the company host and the
 employee computer, run the following once before starting OpenMausBot.
