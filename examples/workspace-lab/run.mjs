@@ -4,6 +4,7 @@ import { resolve, join } from "node:path";
 import { runControlOmb } from "../../scripts/control-omb.ts";
 import { cases, followups, expanded } from "./cases.mjs";
 import { regression } from "./regression.mjs";
+import { sourceChecks } from "./source-checks.mjs";
 import { runner } from "./catalog.mjs";
 
 const root = resolve(process.env.LAB);
@@ -59,7 +60,11 @@ async function batch(queue, parallel = 4) {
   };
   await Promise.all(Array.from({ length: Math.min(parallel, maxParallel) }, worker));
 }
-if (precision) {
+if (process.argv.includes("--sources")) {
+  const focus = ["B01", "B02", "D14", "E05", "J01", "J02", "K04", "N04", "N17", "Q09", "R04", "R05", "S07", "T05", "V02", "V11"];
+  const existing = [...cases, ...followups, ...expanded, ...regression].filter(([code]) => focus.includes(code));
+  await batch([...existing, ...sourceChecks], 3);
+} else if (precision) {
   const codes = ["A06", "I01", "U06", "U07", "U08", "U09", "U10", "C01", "J10", "H04", "T15", "F04",
     "D14", "K06", "O07", "I09", "K07", "K10"];
   await batch([...cases, ...followups, ...expanded, ...regression].filter(([code]) => codes.includes(code)), 3);
