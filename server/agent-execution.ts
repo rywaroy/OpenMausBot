@@ -15,7 +15,7 @@ export const binding = z.object({
 });
 type Binding = z.infer<typeof binding>;
 const action = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("quote"), excerpts: z.array(z.string().min(1).max(1200)).min(1).max(5) }),
+  z.object({ action: z.literal("quote"), excerpts: z.array(z.string()).min(1) }),
   z.object({ action: z.literal("answer"), answer: z.string().min(1), excerpts: z.array(z.string()).optional() }),
   z.object({ action: z.literal("tool"), index: z.number().int(), args: z.record(z.string(), z.unknown()), final: z.boolean().optional() }),
   z.object({ action: z.literal("ask"), id: z.string(), question: z.string().trim().min(1).max(20000) }),
@@ -60,7 +60,7 @@ export function agentExecution(host: CatalogHost) {
     help: {
       readFirst?: string; direct: boolean; canAsk: boolean; known: DirectoryEntry[];
       find(query: string): Promise<DirectoryEntry[]>;
-      ask(id: string, question: string): Promise<string>;
+      ask(id: string, question: string): Promise<AgentReply>;
     }): Promise<AgentReply> {
     const skills: string[] = [];
     const tools: (Extract<Binding["source"], { kind: "mcp" }> & { revision: string })[] = [];
@@ -121,10 +121,10 @@ export function agentExecution(host: CatalogHost) {
       initial < 0 && tools.some(t => t.readOnly) && "For a lookup in your own records, first run the matching read-only operation. An empty Results array means you have not checked yet. Only report a match or absence after reading its output. If a required argument is missing, ask for it.",
       tools.length && 'To request data from the host, output one JSON object: {"action":"tool","index":0,"args":{}}. Supply arguments matching inputSchema. Use prior results to determine the next call. Only perform writes explicitly requested by the caller. Never repeat a write.',
       help.canAsk
-        ? 'Resolve every requested field. Use your records in either direction. If a requested field belongs to a referenced entity, follow the reference: delegate that missing field with its identifier. Use known agents or {"action":"find","query":"missing capability in request language"}, then {"action":"ask","id":"exact returned id","question":"goal, identifiers, constraints"}. Never delegate to confirm facts or guess details missing from the authoritative record.'
+        ? 'Resolve every requested field. Use your records in either direction. If your records require a different identifier, first resolve the given name or code via a linking source. Follow references to the requested fields. Never list unrelated records. Use known agents or {"action":"find","query":"missing capability in request language"}, then {"action":"ask","id":"exact returned id","question":"goal, identifiers, constraints"}. Never delegate to confirm facts or guess details missing from the authoritative record.'
         : "The collaboration budget is exhausted. Use your own operations and report findings and unresolved parts.",
       (initial >= 0 || evidence || tools.some(t => t.readOnly)) && 'For factual lookups with matching records return {"action":"quote","excerpts":["exact source text"]}. Copy the complete supporting sentences from the results verbatim, including punctuation and spacing. Include only relevant fields and keys. Do not infer or paraphrase. Leave unsupported attributes out. Omit unsafe or private text.',
-      'When no matching fact exists, say what the checked records leave unspecified. For calculations, synthesis and other tasks return {"action":"answer","answer":"...","excerpts":["..."]}. Use one JSON object only. No function calls or markdown fences.',
+      'When no matching fact exists, report only the gap. Do not enumerate other records. For calculations, synthesis and other tasks return {"action":"answer","answer":"...","excerpts":["..."]}. Use one JSON object only. No function calls or markdown fences.',
       JSON.stringify({ message, evidence: redactSecretsInText(evidence, bot.id), agents: candidates(help.known),
         operations: tools.map(({ description, inputSchema, readOnly }, index) => ({ index, description: instructions(description), inputSchema, readOnly })) }),
     ].filter(Boolean).join("\n");
@@ -175,7 +175,14 @@ export function agentExecution(host: CatalogHost) {
         }
       } else {
         if (!help.canAsk) return { reply: "Collaboration budget exhausted. No further delegation was made.", readback };
-        output = next.action === "find" ? JSON.stringify(candidates(await help.find(next.query))) : await help.ask(next.id, redactSecretsInText(next.question, bot.id));
+        if (next.action === "ask") {
+          const result = await help.ask(next.id, redactSecretsInText(next.question, bot.id));
+          const excerpts = result.excerpts?.map(bounded);
+          for (const text of excerpts ?? []) sources.add(text);
+          history.push({ ...next, output: bounded(result.reply), excerpts });
+          continue;
+        }
+        output = JSON.stringify(candidates(await help.find(next.query)));
       }
       history.push({ ...next, output: bounded(output) });
     }

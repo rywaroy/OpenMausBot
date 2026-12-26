@@ -13,7 +13,7 @@ const id = z.string().uuid();
 export const workerAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("poll"), agents: listing.array() }),
   z.object({ action: z.literal("find"), id, query: z.string().min(1).max(200) }),
-  z.object({ action: z.literal("ask"), id, target: z.string(), question: z.string().trim().min(1).max(20000) }),
+  z.object({ action: z.literal("ask"), id, target: z.string(), withEvidence: z.literal(true).optional(), question: z.string().trim().min(1).max(20000) }),
   agentReply.extend({ action: z.literal("reply"), id }),
   z.object({ action: z.literal("failed"), id }),
 ]);
@@ -61,7 +61,10 @@ export function workspaceRelay() {
     const item = pending.get(input.id);
     if (!item || item.session !== session || !item.delivered) throw new ServiceError(404, "Assignment unavailable.");
     if (input.action === "find") return item.help.find(input.query);
-    if (input.action === "ask") return item.help.ask(input.target, input.question);
+    if (input.action === "ask") {
+      const result = await item.help.ask(input.target, input.question);
+      return input.withEvidence ? result : result.reply;
+    }
     if (input.action === "reply") item.resolve({ reply: input.reply, readback: input.readback, excerpts: input.excerpts });
     else item.reject(new ServiceError(502, "Provider failed."));
     pending.delete(input.id);
@@ -96,7 +99,10 @@ export function serveWorkspace(link: WorkspaceLink, agents: ReturnType<typeof wo
       const reply = await agents.run(job, {
         known,
         find: async query => directoryEntry.array().parse(await link.worker({ action: "find", id, query }, signal)),
-        ask: async (target, question) => z.string().parse(await link.worker({ action: "ask", id, target, question }, signal)),
+        ask: async (target, question) => {
+          const result = await link.worker({ action: "ask", id, target, question, withEvidence: true }, signal);
+          return agentReply.parse(typeof result === "string" ? { reply: result } : result);
+        },
       }, signal);
       await link.worker({ action: "reply", id, ...reply }, signal);
     } catch (error) {

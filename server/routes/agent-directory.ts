@@ -100,7 +100,7 @@ export function agentDirectory(deps: {
           trace.push({ ...event, event: page.entries.some(e => e.similarity !== undefined) ? "semantic" : "keyword", matches: page.entries.map(e => e.name) });
           return page.entries;
         },
-        ask: async (id, question) => (await execute(canonicalTarget(id), question, path)).reply,
+        ask: (id, question) => execute(canonicalTarget(id), question, path),
       };
       const reply = agent.session
         ? await relay.dispatch(agent.session, job, help, candidates, task.expires, signal)

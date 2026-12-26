@@ -271,6 +271,8 @@ it("publishes selected MCP operations, resolves saved agents on startup and cons
     "after-refresh": JSON.stringify({ action: "answer", answer: "saved", excerpts: ["after-refresh", "absent"] }),
     "WRITE-PROBE": JSON.stringify({ action: "tool", index: 2, args: { value: "sample" }, final: false }),
     "WRITE-DIRECT": JSON.stringify({ action: "tool", index: 2, args: { value: "sample" } }),
+    '"excerpts":["remote execution recorded"]': JSON.stringify({ action: "quote", excerpts: ["remote execution recorded", "assumed condition"] }),
+    "VIA-HELPER": JSON.stringify({ action: "ask", id: "remote-company-" + primary, question: "QUOTE-REQUEST" }),
     "QUOTE-REQUEST": JSON.stringify({ action: "quote", excerpts: ["remote execution recorded", "assumed condition"] }),
     "remote execution recorded": JSON.stringify({ action: "ask", id: "remote-company-" + helper, question: "EDIT-SUBTASK" }),
     "REVIEW-DONE": JSON.stringify({ action: "answer", answer: "EDITOR-RESULT" }),
@@ -316,6 +318,10 @@ it("publishes selected MCP operations, resolves saved agents on startup and cons
   expect((await admin(primary, "PUT", { ...settings, readFirst: sources[1]!.id })).status).toBe(200);
   expect(await link.query(agent, "QUOTE-REQUEST", AbortSignal.timeout(15000))).toMatchObject({
     reply: "remote execution recorded", excerpts: ["remote execution recorded"],
+  });
+  expect(await link.query(link.get("company-" + helper)!, "VIA-HELPER", AbortSignal.timeout(15000))).toMatchObject({
+    reply: "remote execution recorded", excerpts: ["remote execution recorded"],
+    trace: [{ agent: "Editor" }, { agent: "Archives" }],
   });
   expect((await link.query(agent, "SUMMARIZE", AbortSignal.timeout(15000))).reply).toBe("COMBINED");
   expect(docs.calls.at(-1)).toEqual({ name: "snapshot", arguments: {} });

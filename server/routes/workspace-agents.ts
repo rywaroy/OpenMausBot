@@ -7,7 +7,7 @@ import { fingerprint, withTools, type CatalogHost } from "../capability-sharing.
 import { binding, agentExecution } from "../agent-execution.ts";
 import type { BotRecord } from "../store.ts";
 import type { SideJobs } from "../side-jobs.ts";
-import { type DirectoryEntry } from "../../shared/company-directory.ts";
+import type { AgentReply, DirectoryEntry } from "../../shared/company-directory.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 
 export const capabilities = z.array(z.string().trim().min(1).max(100)).min(1).max(12);
@@ -38,7 +38,7 @@ export interface Assignment {
 export interface Assistance {
   known: DirectoryEntry[];
   find(query: string): Promise<DirectoryEntry[]>;
-  ask(id: string, question: string): Promise<string>;
+  ask(id: string, question: string): Promise<AgentReply>;
 }
 
 export function workspaceAgents(deps: CatalogHost & {

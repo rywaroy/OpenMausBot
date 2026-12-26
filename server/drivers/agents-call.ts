@@ -332,7 +332,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (args.kind === "person" || args.owner || entries[0]?.kind === "person") {
       const noAccess = result.total === 1 && Array.isArray(result.shared) && result.shared.length === 0;
       const guidance = noAccess
-        ? "This exact owner has no matching capability visible to you. Answer this part only with 我目前无法访问该同事的这项资料。This says nothing about access by anyone else. Continue independent questions."
+        ? "This exact owner has no matching capability visible to you. State only your own lack of access for this part. 对该同事只说“我目前无法访问这项资料”。用户本人的部分用独立请求查自己的来源。Continue separate shared tasks."
         : "Use only a matching shared target from the exact owner. Disambiguate by email. No match means only that you lack access. Never use another person's records. Complete independent parts.";
       return { text: JSON.stringify({ ...result, guidance }) };
     }
