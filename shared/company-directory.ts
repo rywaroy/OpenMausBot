@@ -35,6 +35,7 @@ const readback = z.enum(["matched", "unconfirmed"]);
 export const agentReply = z.object({
   reply: z.string().min(1),
   excerpts: z.array(z.string().max(1200)).max(5).optional(),
+  missing: z.array(z.string().trim().min(1).max(200)).optional(),
   readback: readback.optional(),
 });
 export type AgentReply = z.infer<typeof agentReply>;

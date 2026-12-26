@@ -1,13 +1,26 @@
 import { createDirectoryTurn } from "./directory-turn.ts";
 import { expect, it, vi } from "vitest";
 import { directoryQuery, type DirectoryEntry } from "../shared/company-directory.ts";
-import { searchLocal } from "./company-directory.ts";
+import { directoryHint, searchLocal } from "./company-directory.ts";
 import { localIndex } from "./directory-sync.ts";
 import { embed } from "./directory-embedding.ts";
 
 vi.mock("./directory-embedding.ts", () => ({
   dimension: 2, embeddingVersion: "fixture", embed: vi.fn(async () => Float32Array.of(1, 0)),
 }));
+
+it("suggests a unique public name only when the subject and a distinct field match locally", () => {
+  const entry: DirectoryEntry = { kind: "agent", target: "remote-workspace-a", name: "Library records", capabilities: ["Book loans and due dates"] };
+  const other = { ...entry, name: "Library events", capabilities: ["Workshop venues"], target: "remote-workspace-b" };
+  const rows = [{ entry }, { entry: other }];
+  const saved = new Set<string>();
+  expect(directoryHint(rows, saved, "Library loans?")).toBe("Library records");
+  expect(directoryHint(rows, saved, "Library")).toBeUndefined();
+  expect(directoryHint(rows, saved, "Library loans, venues")).toBeUndefined();
+  saved.add(entry.target!);
+  expect(directoryHint(rows, saved, "Library loans?")).toBeUndefined();
+  expect(embed).not.toHaveBeenCalled();
+});
 
 it("syncs changes without sending the query and prioritizes saved agents only among relevant providers", async () => {
   const rows = new Map<string, { entry: DirectoryEntry; vectors: string[] }>();

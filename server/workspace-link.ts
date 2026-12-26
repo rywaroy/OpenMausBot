@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { localIndex } from "./directory-sync.ts";
-import { searchLocal } from "./company-directory.ts";
+import { directoryHint, searchLocal } from "./company-directory.ts";
 import { canonicalTarget, isPublished, publishedTarget, agentResult, type DirectoryQuery } from "../shared/company-directory.ts";
 import type { Appointment } from "../shared/personal-plans.ts";
 import type { Mailbox, PeerAction } from "./peer-exchange.ts";
@@ -67,6 +67,7 @@ export function directoryLink({ origin, cookie, people }: { origin: string; cook
       return [...index.rows.values()].flatMap(({ entry }) =>
         entry.owner?.email === email && entry.target && entry.online !== false ? [entry] : []);
     },
+    recordHint: (text: string) => directoryHint(index.rows.values(), index.savedFor(""), text),
     mentionedPeople(text: string) {
       const mentions = [];
       const query = text.toLowerCase();

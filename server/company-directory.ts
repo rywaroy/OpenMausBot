@@ -3,6 +3,33 @@ import { isPublished, type DirectoryEntry, type DirectoryQuery, type DirectoryPa
 
 const normalize = (text: string) => text.normalize("NFKC").toLowerCase();
 
+const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+
+export function directoryHint(rows: Iterable<{ entry: DirectoryEntry }>, saved: ReadonlySet<string>, text: string) {
+  const terms = new Set<string>();
+  for (const { segment, isWordLike } of segmenter.segment(normalize(text))) {
+    if (isWordLike && segment.length > 1) terms.add(segment);
+  }
+  if (terms.size < 2) return;
+  let best = 1;
+  let candidate: DirectoryEntry | undefined;
+  for (const { entry } of rows) {
+    if (!isPublished(entry) || entry.online === false) continue;
+    const name = normalize(entry.name);
+    const description = normalize(entry.capabilities[0] ?? "");
+    let subject = 0, fields = 0;
+    for (const word of terms) {
+      if (name.includes(word)) subject++;
+      else if (description.includes(word)) fields++;
+    }
+    const score = subject + fields;
+    if (score < best) continue;
+    candidate = score > best && subject && fields ? entry : undefined;
+    best = score;
+  }
+  if (candidate && !saved.has(candidate.target!)) return candidate.name;
+}
+
 function includesKind(entry: DirectoryEntry, kind: DirectoryQuery["kind"]) {
   if (kind === "published") return isPublished(entry);
   if (kind === "company") return entry.kind === "company" || (isPublished(entry) && entry.owner?.official);

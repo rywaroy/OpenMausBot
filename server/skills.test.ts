@@ -88,6 +88,15 @@ describe("skills prompt index budget", () => {
     writeFileSync(join(stateDir, "skills.json"), JSON.stringify(entries));
   }
 
+  it("includes the single enabled local reference for a private assignment without requesting a file read", () => {
+    manifestSkills({ task: "Relevant procedure.", unrelated: "Unrelated." }, ["unrelated"]);
+    const prompt = skillsSystemPrompt({ id: bot }, undefined, undefined, true);
+    expect(prompt).toContain("Do the thing.");
+    expect(prompt).not.toContain("Unrelated.");
+    expect(prompt).not.toContain("SKILL.md");
+    expect(skillsSystemPrompt({ id: bot })).toContain("SKILL.md");
+  });
+
   it("keeps an under-budget entry and its exact path without warning", () => {
     const revision = "a".repeat(64);
     manifestSkills({ alpha: "Résumé 🐈" }, [], { alpha: revision });

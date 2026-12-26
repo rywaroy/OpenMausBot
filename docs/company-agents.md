@@ -22,8 +22,9 @@ requests. Each provider runs its own model, Skills and MCP tools.
    through exactly the same interface as one managed by a department.
 3. Ask a question in your own conversation. In a private owner task,
    `search_directory` returns up to six candidates. Use `coordinate_bots`
-   with the exact target returned for a published agent. Saved agents and
-   search results share short targets such as `@d-12345678` for this turn.
+   with the exact target returned for a published agent. Saved agents,
+   local agents marked as private and search results share short targets
+   such as `@d-12345678` for this turn.
    If two targets share a prefix, the second keeps its full ID. Each provider can discover
    other providers and delegate dependencies, including back to a different
    published agent in the original workspace.
@@ -39,12 +40,33 @@ requests. Each provider runs its own model, Skills and MCP tools.
 
 For a local agent that holds the owner's personal records, mark its
 description with `私人`, `私有`, `仅本人`, `仅自己`, `private` or `owner-only`.
-In a directory-enabled personal conversation, the assistant must quote
-the relevant words from the user's request in `private_source` when
-delegating to that agent. The server checks the quote against the recorded
-request. The model decides whether the user's intent justifies the lookup.
-This routing rule applies to marked descriptions only. Access to another
-person's data has separate permissions.
+When a personal task with directory access proposes a lookup on a marked
+agent, the caller's model makes a separate text-only decision before delivery.
+It identifies the parts of the original request about the user's own records
+or activity, then checks that the proposed assignment is confined to those
+parts. Only an `OWN` decision sends the assignment. The direct request uses
+up to 20,000 characters of redacted, normalized user text. Work handed on
+uses the short request recorded by the host.
+
+Ask about several people in one message if needed. The assistant can
+search for a colleague and separately query the user's marked local agent.
+The local agent receives only its own assignment. A colleague's unavailable
+records remain unresolved. The routing check relies on model judgment and
+the local agent's description. Access control on shared capabilities is
+checked independently.
+
+If the private assignee has just one enabled model-invocable skill in
+its personal and library index, a locally installed reference skill
+that fits the index budget is included directly after secret redaction.
+Learned rules and library entries keep their normal index behavior.
+For a delegated private lookup, the agent can signal an empty result
+with a first line of `No matching record.`. In that case the coordinator
+passes only that sentence to the caller. A partial match should return
+the requested fields that were found and identify the remaining gaps.
+
+For a single private lookup or a published agent's assignment the caller
+can receive a result in the same turn. After ten seconds the assignment
+continues in the background and its result resumes the caller.
 
 For a colleague’s privately shared data, the default assistant uses
 `use_capability` with an exact `remote-person-` target. A
@@ -89,6 +111,14 @@ per agent name and capability description. The employee app checks for a
 new directory version at startup and every 15 seconds. It downloads changed
 entries by hash and removes withdrawn entries from its local SQLite index.
 The server checks access again when an agent is called.
+
+For a direct message to the default personal assistant, the local index
+can suggest one unsaved provider by name. A word in the provider's name
+and a different word in its first capability must appear in the request.
+Only a unique top match among available providers gets a hint. A mention
+of another directory member takes precedence. This step uses local word
+segmentation and requires no model call. The assistant decides whether
+to search for that provider and check its published capabilities.
 
 Names and keywords are matched locally. For an unknown provider the assistant
 can ask for `semantic: true`. Search also tries vectors when keywords miss.
@@ -334,6 +364,18 @@ limit the model is asked to report the evidence it has and unresolved gaps.
 The `POST /api/directory/agents` endpoint returns a `trace` of executed services and directory
 matches with their depth alongside `reply`. The trace omits questions,
 MCP arguments and document contents.
+
+A provider can return exact excerpts for factual lookups. The host keeps
+up to five excerpts of up to 1,200 characters each, matched verbatim against
+redacted read results or excerpts supplied by the next provider. A summary
+from another agent cannot be cited on its own. A provider can also label
+requested fields missing from those records in the optional `missing`
+array. Those labels travel separately from the verbatim excerpts. For
+calculations and synthesis, the agent can return an answer alongside
+supporting excerpts.
+The caller uses identifiers from one record to find related records and
+checks each requested field against its own source. Matching text alone
+does not establish that it describes the requested person or field.
 
 Existing file-based services can use a fixed read-only lookup. Example
 `company-services.json` with placeholder IDs:

@@ -1,6 +1,8 @@
 import { canonicalTarget, isPublished, type DirectoryEntry, type DirectoryQuery } from "../shared/company-directory.ts";
 import type { WorkspaceLink } from "./workspace-link.ts";
 
+export const emptyPrivateResult = "No matching record.";
+
 export function privateSource(description: string | undefined) {
   return /私有|私人|仅本人|仅自己|\bprivate\b|\bowner[ -]only\b/i.test(description ?? "");
 }

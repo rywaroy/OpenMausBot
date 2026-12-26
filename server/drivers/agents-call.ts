@@ -342,7 +342,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     }
     const guidance = !entries.length && !result.otherNames
       ? "Search by general record type and field names only. Omit values. Skip private stores."
-      : "Use coordinate_bots with the exact target. 按所求字段选来源，勿猜编号类型，直接传原值。只问用户要的字段及必需的关联键。仅主题相近的来源跳过。" +
+      : "Use coordinate_bots with the exact target. 按所求字段选来源，勿猜编号类型，直接传原值。同一记录一次问全。补查只找提供必要关联键或明确覆盖该字段的来源。勿改变对象类别、增加无关字段、把输入条件当输出。" +
         (result.otherNames ? " For an uncovered record type use its exact name from otherNames." : "");
     const matches = entries.map(e => e.target?.startsWith("@d-")
       ? { target: e.target, name: e.name, workspace: e.owner?.name, capabilities: e.capabilities, online: e.online } : e);

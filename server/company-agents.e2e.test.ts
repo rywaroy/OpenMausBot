@@ -68,12 +68,17 @@ it("discovers a published service, returns a private lookup to the Personal Agen
     ], reply: "Owner received {{result}}, blocked substitute for {{denied}}, {{cached}}, {{scope}}" }, {
       key: "both", match: ["MIXED-JOB"], steps: [
         { tool: "search_directory", arguments: { kind: "person", query: "Robin" } },
-        { arguments: { bot_ids: [other.id], message: "READ-OWN-ENTRY" }, capture: { note: "(MY-ENTRY)" } },
+        { arguments: { bot_ids: ["@d-" + other.id.slice(0, 8)], message: "READ-OWN-ENTRY" }, capture: { note: "(MY-ENTRY)" } },
       ], reply: "My entry: {{note}}",
+    }, {
+      key: "empty", match: ["EMPTY-JOB"], steps: [
+        { arguments: { bot_ids: [other.id], message: "READ-MISSING-ENTRY" }, capture: { answer: '(No matching record[.][^"]*)' } },
+      ], reply: "My lookup: {{answer}}",
     }] },
     [other.id]: { script: [
       { key: "ask", match: ["LOOKUP-JOB"], steps, reply: "Specialist received {{result}}" },
       { key: "own", match: ["READ-OWN-ENTRY"], reply: "MY-ENTRY" },
+      { key: "empty", match: ["READ-MISSING-ENTRY"], reply: "No matching record.\n\nUNRELATED-CONTENT" },
     ] },
   }));
   const send = async (id: string, threadId: string, text = "LOOKUP-JOB") => {
@@ -98,6 +103,9 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   const agenda = Array.from({ length: 20 }, (_, i) => "Agenda item " + i + " for review").join("\n");
   await send(owner.id, owner.threadId, "MIXED-JOB: Check Robin's entry. " + agenda + "\nSeparately, retrieve the entry from my own journal.");
   await expect.poll(() => history(url, owner.threadId), { timeout: hostTimeout(15_000) }).toContain("My entry: MY-ENTRY");
+  await send(owner.id, owner.threadId, "EMPTY-JOB: Retrieve an old invoice from my own journal.");
+  await expect.poll(() => history(url, owner.threadId), { timeout: hostTimeout(15_000) }).toContain("My lookup: No matching record.");
+  expect(await history(url, owner.threadId)).not.toContain("UNRELATED-CONTENT");
   const localDirectory = url + "/api/bots/" + owner.id + "/directory";
   expect(await (await fetch(localDirectory + "?query=Handbook&semantic=true")).json()).toMatchObject({ total: 1 });
   const pin = await fetch(localDirectory, { method: "PUT", headers: { origin: url, "content-type": "application/json" },
@@ -284,6 +292,7 @@ it("publishes selected MCP operations, resolves saved agents on startup and cons
     "WRITE-DIRECT": JSON.stringify({ action: "tool", index: 2, args: { value: "sample" } }),
     '"excerpts":["remote execution recorded"]': JSON.stringify({ action: "quote", excerpts: ["remote execution recorded", "assumed condition"] }),
     "VIA-HELPER": JSON.stringify({ action: "ask", id: "remote-company-" + primary, question: "QUOTE-REQUEST" }),
+    "PARTIAL-RECORD": JSON.stringify({ action: "quote", excerpts: ["remote execution recorded"], missing: ["completion date"] }),
     "QUOTE-REQUEST": JSON.stringify({ action: "quote", excerpts: ["remote execution recorded", "assumed condition"] }),
     "remote execution recorded": JSON.stringify({ action: "ask", id: "remote-company-" + helper, question: "EDIT-SUBTASK" }),
     "REVIEW-DONE": JSON.stringify({ action: "answer", answer: "EDITOR-RESULT" }),
@@ -327,6 +336,9 @@ it("publishes selected MCP operations, resolves saved agents on startup and cons
   expect((await cycle()).reply).toBe("CYCLE-STOPPED");
   expect((await cycle()).reply).toContain("already delegated");
   expect((await admin(primary, "PUT", { ...settings, readFirst: sources[1]!.id })).status).toBe(200);
+  expect(await link.query(agent, "PARTIAL-RECORD", AbortSignal.timeout(15000))).toMatchObject({
+    reply: "remote execution recorded", excerpts: ["remote execution recorded"], missing: ["completion date"],
+  });
   expect(await link.query(agent, "QUOTE-REQUEST", AbortSignal.timeout(15000))).toMatchObject({
     reply: "remote execution recorded", excerpts: ["remote execution recorded"],
   });

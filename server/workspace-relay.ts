@@ -65,7 +65,7 @@ export function workspaceRelay() {
       const result = await item.help.ask(input.target, input.question);
       return input.withEvidence ? result : result.reply;
     }
-    if (input.action === "reply") item.resolve({ reply: input.reply, readback: input.readback, excerpts: input.excerpts });
+    if (input.action === "reply") item.resolve({ reply: input.reply, readback: input.readback, excerpts: input.excerpts, missing: input.missing });
     else item.reject(new ServiceError(502, "Provider failed."));
     pending.delete(input.id);
     return { ok: true };
