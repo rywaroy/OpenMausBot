@@ -3,7 +3,8 @@ import { join, resolve } from "node:path";
 import { agents, local } from "./catalog.mjs";
 
 const root = resolve(process.env.LAB);
-const folder = join(root, "results");
+const set = process.argv.includes("--precision") ? "precision" : process.argv.includes("--verify") ? "verification" : process.argv.includes("--reruns") ? "reruns" : "results";
+const folder = join(root, set);
 const names = new Map([...agents, local].map(([, key, name]) => [key, name]));
 const rows = [];
 for (const file of readdirSync(folder).filter(f => f.endsWith(".json")).sort()) {
@@ -48,4 +49,4 @@ console.log("Conversations", main.length, "settled", main.filter(r => r.status =
   "route matched", main.filter(r => r.route).length, "route review", main.filter(r => !r.route).map(r => r.code));
 console.log("All conversations", rows.length, "route review", rows.filter(r => !r.route).map(r => r.code),
   "extra visits", rows.flatMap(r => r.extra).length, "repeat visits", rows.reduce((sum, r) => sum + r.repeated, 0));
-writeFileSync(join(root, "summary.json"), JSON.stringify(rows, null, 2));
+writeFileSync(join(root, set === "results" ? "summary.json" : set + ".json"), JSON.stringify(rows, null, 2));

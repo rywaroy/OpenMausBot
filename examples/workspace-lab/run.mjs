@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { resolve, join } from "node:path";
 import { runControlOmb } from "../../scripts/control-omb.ts";
 import { cases, followups, expanded } from "./cases.mjs";
+import { regression } from "./regression.mjs";
 import { runner } from "./catalog.mjs";
 
 const root = resolve(process.env.LAB);
@@ -11,7 +12,10 @@ const get = async path => (await fetch(url + "/api/" + path)).json();
 const { bots } = await get("bots?messages=0");
 const id = bots.find(b => b.defaultBot).id;
 const db = new DatabaseSync(join(root, runner[0], "runtime.db"), { readOnly: true });
-const out = join(root, "results");
+const selection = process.argv.find(arg => arg.startsWith("--only="))?.slice(7).split(",");
+const precision = process.argv.includes("--precision");
+const verification = process.argv.includes("--verify");
+const out = join(root, precision ? "precision" : verification ? "verification" : selection ? "reruns" : "results");
 mkdirSync(out, { recursive: true });
 const cli = (verb, ...args) => runControlOmb([verb, "--url", url, "--bot", id, ...args]);
 
@@ -48,13 +52,31 @@ async function batch(queue, parallel = 4) {
   };
   await Promise.all(Array.from({ length: parallel }, worker));
 }
-for (const group of ["ABC", "D", "E", "F", "G"]) {
-  await batch(cases.filter(([code]) => group.includes(code[0])), group === "G" ? 1 : 4);
-}
-if (process.argv.includes("--followups")) await batch([...followups], 1);
-if (process.argv.includes("--expanded")) {
-  for (const group of ["I", "J", "K", "L"]) {
-    await batch(expanded.filter(([code]) => code.startsWith(group)), group === "L" ? 1 : 4);
+if (precision) {
+  const codes = ["A06", "I01", "U06", "U07", "U08", "U09", "U10", "C01", "J10", "H04", "T15", "F04",
+    "D14", "K06", "O07", "I09", "K07", "K10"];
+  await batch([...cases, ...followups, ...expanded, ...regression].filter(([code]) => codes.includes(code)), 3);
+} else if (verification) {
+  const panel = [...cases, ...followups, ...expanded, ...regression].filter(([code, , expected]) =>
+    expected === "private" || ["A06", "C01", "D14", "E01", "I01", "I09", "J01", "K06", "K07", "M02", "O07", "B01"].includes(code));
+  await batch(panel, 3);
+} else if (selection) {
+  const all = [...cases, ...followups, ...expanded, ...regression];
+  const selected = all.filter(([code]) => selection.includes(code));
+  if (selected.length !== selection.length || selected.some(([code]) => /^(G0[12]|L0[1357])$/.test(code))) {
+    throw Error("Select existing read-only cases only. Writes require a new fixture.");
   }
+  await batch(selected, 1);
+} else {
+  for (const group of ["ABC", "D", "E", "F", "G"]) {
+    await batch(cases.filter(([code]) => group.includes(code[0])), group === "G" ? 1 : 4);
+  }
+  if (process.argv.includes("--followups")) await batch([...followups], 1);
+  if (process.argv.includes("--expanded")) {
+    for (const group of ["I", "J", "K", "L"]) {
+      await batch(expanded.filter(([code]) => code.startsWith(group)), group === "L" ? 1 : 4);
+    }
+  }
+  if (process.argv.includes("--regression")) await batch([...regression]);
 }
 db.close();

@@ -76,3 +76,37 @@ readAfterWrite counts fresh MCP reads during a serialized write task.
 readback records provider verification from the execution trace. For
 L01/03/05/07, require an actual subsequent read to credit the requested
 verification. Retain failed and incomplete runs in the denominator.
+
+### 300 cases and DSH usage
+
+Use Node 24 and install the zstd command. In the second terminal, with
+the same environment as above, run these commands after publish and search.
+
+```sh
+node examples/workspace-lab/samples.mjs
+node examples/workspace-lab/run.mjs --followups --expanded --regression
+node examples/workspace-lab/checks.mjs
+node examples/workspace-lab/summary.mjs
+node examples/workspace-lab/usage.mjs
+```
+
+The regression flag adds 200 questions (M–V) to the 100 questions (A–L).
+The first command saves all questions, criteria and source records in
+`$LAB/samples.json`. To repeat the suite three times, create three fresh
+lab directories and use the same commit, capabilities and warm-up in
+each. Keep the checkout unchanged while running. Agents launch MCP
+processes that load code from disk during a run.
+
+Use `run.mjs --only=A01,T20` and `summary.mjs --reruns` to retry selected
+read-only cases in a separate folder. Use `run.mjs --verify` and
+`summary.mjs --verify` for the 40-case ownership and evidence panel.
+Run usage.mjs again after these summaries. It joins DSH session usage with
+thread IDs, assignments and remote request messages. `tokens.json` stores
+per-generation usage and per-case totals. Cached input is part of input.
+Check unmatched steps and missing personal usage before computing averages.
+The [three-round report](REGRESSION-300.md) explains the scoring.
+
+For the additional time-preservation check, use
+`run.mjs --only=U06,U07,U08,U09,U10`, followed by `summary.mjs --reruns`.
+For the final 18-case panel, use `run.mjs --precision` followed by
+`summary.mjs --precision`. Run usage.mjs after each panel.
