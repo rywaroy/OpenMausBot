@@ -335,7 +335,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     } else if (!entries.length && !result.otherNames) {
       guidance = "Search by general record type and field names only. Omit values. Skip private stores.";
     } else {
-      guidance = "Use coordinate_bots on the relevant record keeper. Descriptions are examples, not query limits. Try reverse lookups with the supplied value. Check every requested field.";
+      guidance = "Use coordinate_bots on the relevant record keeper. Descriptions are examples, not query limits. Try reverse lookups with the supplied value. Ask for all related fields at once. Never check private stores for gaps.";
       if (result.otherNames) guidance += " For an uncovered record type search by exact name from otherNames.";
     }
     return { text: JSON.stringify({ ...result, guidance }) };
