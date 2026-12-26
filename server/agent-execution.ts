@@ -15,6 +15,7 @@ export const binding = z.object({
 });
 type Binding = z.infer<typeof binding>;
 const action = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("quote"), excerpts: z.array(z.string().min(1).max(1200)).min(1).max(5) }),
   z.object({ action: z.literal("answer"), answer: z.string().min(1), excerpts: z.array(z.string()).optional() }),
   z.object({ action: z.literal("tool"), index: z.number().int(), args: z.record(z.string(), z.unknown()), final: z.boolean().optional() }),
   z.object({ action: z.literal("ask"), id: z.string(), question: z.string().trim().min(1).max(20000) }),
@@ -122,8 +123,8 @@ export function agentExecution(host: CatalogHost) {
       help.canAsk
         ? 'Resolve every requested field. Use your records in either direction. If a requested field belongs to a referenced entity, follow the reference: delegate that missing field with its identifier. Use known agents or {"action":"find","query":"missing capability in request language"}, then {"action":"ask","id":"exact returned id","question":"goal, identifiers, constraints"}. Never delegate to confirm facts or guess details missing from the authoritative record.'
         : "The collaboration budget is exhausted. Use your own operations and report findings and unresolved parts.",
-      "For lookups supply exact supporting sentences in excerpts, including punctuation. Preserve the full relevant passage for verbatim requests. Omit unsafe, private or unrelated text.",
-      'Return exactly ONE JSON object as plain text. When finished output {"action":"answer","answer":"...","excerpts":["..."]} with any gaps stated in answer. Escape quotes inside JSON strings. No function calls or markdown fences.',
+      (initial >= 0 || evidence || tools.some(t => t.readOnly)) && 'For factual lookups with matching records return {"action":"quote","excerpts":["exact source text"]}. Copy the complete supporting sentences from the results verbatim, including punctuation and spacing. Include only relevant fields and keys. Do not infer or paraphrase. Leave unsupported attributes out. Omit unsafe or private text.',
+      'When no matching fact exists, say what the checked records leave unspecified. For calculations, synthesis and other tasks return {"action":"answer","answer":"...","excerpts":["..."]}. Use one JSON object only. No function calls or markdown fences.',
       JSON.stringify({ message, evidence: redactSecretsInText(evidence, bot.id), agents: candidates(help.known),
         operations: tools.map(({ description, inputSchema, readOnly }, index) => ({ index, description: instructions(description), inputSchema, readOnly })) }),
     ].filter(Boolean).join("\n");
@@ -133,9 +134,14 @@ export function agentExecution(host: CatalogHost) {
       const final = step === 7 ? "\nFinal step. Answer now with the evidence available and any unresolved parts." : "";
       const reply = (await writer.generateText(prompt + results + final, { signal, timeoutMs: 120000, finalTextOnly: true })).trim();
       const next = decision(reply);
-      if (next.action === "answer") {
+      if (next.action === "answer" || next.action === "quote") {
         const excerpts = next.excerpts?.filter(text => text.length > 0 && text.length <= 1200 &&
           [...sources].some(source => source.includes(text))).slice(0, 5);
+        if (next.action === "quote") {
+          return excerpts?.length
+            ? { reply: excerpts.join("\n"), excerpts, readback }
+            : { reply: "No excerpt matched the checked records verbatim. Report the requested facts as unverified.", readback };
+        }
         return { reply: redactSecretsInText(next.answer, bot.id), readback, excerpts: excerpts?.length ? excerpts : undefined };
       }
       signal.throwIfAborted();

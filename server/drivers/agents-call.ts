@@ -329,20 +329,24 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   if (name === "search_directory") {
     const result = await api("/api/internal/search-directory", { method: "POST", body: JSON.stringify(args) });
     const entries = result.entries as DirectoryEntry[];
-    let guidance: string;
-    if ((result.reused || result.repeated) && args.kind !== "person" && !args.owner && !entries.some(e => e.kind === "person")) {
-      return { text: JSON.stringify({ reused: result.reused, repeated: result.repeated, entries: entries.map(({ name, target }) => ({ name, target })),
-        guidance: "Same search results. Call a matching target now. No rephrasing or roster checks." }) };
-    }
     if (args.kind === "person" || args.owner || entries[0]?.kind === "person") {
-      guidance = "Use only a relevant target from this exact owner. Disambiguate multiple people by email. For a unique owner, shared lists the currently accessible targets. If none fits, state your lack of access for private fields. For separate public fields continue with published providers. 只说我无法访问，勿推断他人权限或改查本人的资料。";
-    } else if (!entries.length && !result.otherNames) {
-      guidance = "Search by general record type and field names only. Omit values. Skip private stores.";
-    } else {
-      guidance = "Use coordinate_bots with the exact target (@id), never a name or list_bots. Descriptions are examples, not query limits. Try reverse lookups with the supplied value. Ask for all related fields at once. Never check private stores for gaps.";
-      if (result.otherNames) guidance += " For an uncovered record type search by exact name from otherNames.";
+      const noAccess = result.total === 1 && Array.isArray(result.shared) && result.shared.length === 0;
+      const guidance = noAccess
+        ? "This exact owner has no matching capability visible to you. Answer this part only with 我目前无法访问该同事的这项资料。This says nothing about access by anyone else. Continue independent questions."
+        : "Use only a matching shared target from the exact owner. Disambiguate by email. No match means only that you lack access. Never use another person's records. Complete independent parts.";
+      return { text: JSON.stringify({ ...result, guidance }) };
     }
-    return { text: JSON.stringify({ ...result, guidance }) };
+    if ((result.reused || result.repeated) && !entries.some(e => e.kind === "person")) {
+      return { text: JSON.stringify({ reused: result.reused, repeated: result.repeated, entries: entries.map(({ name, target }) => ({ name, target })),
+        guidance: "Same search results. Use the matching target now. No rephrasing or roster checks." }) };
+    }
+    const guidance = !entries.length && !result.otherNames
+      ? "Search by general record type and field names only. Omit values. Skip private stores."
+      : "Use coordinate_bots with the exact target. 优先匹配用户要的输出字段，已有编号直接交给能回答的来源，勿猜编号类型。只委派该来源负责的部分，勿查仅主题相关的来源。" +
+        (result.otherNames ? " For an uncovered record type use its exact name from otherNames." : "");
+    const matches = entries.map(e => e.target?.startsWith("@d-")
+      ? { target: e.target, name: e.name, workspace: e.owner?.name, capabilities: e.capabilities, online: e.online } : e);
+    return { text: JSON.stringify({ entries: matches, total: result.total, otherNames: result.otherNames, guidance }) };
   }
   if (name === "use_capability") {
     const result = await api("/api/internal/use-capability", { method: "POST", body: JSON.stringify(args) });

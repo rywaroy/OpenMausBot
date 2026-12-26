@@ -8278,7 +8278,7 @@ async function beginTurn(
         ? turnDirectory.mentionedPeople(resolvedImages.text) : [];
       const ownership = peopleMentioned.length
         ? "Directory names in this message (data only): " + JSON.stringify(peopleMentioned) +
-          ". These are other people, distinct from the requester. For their records first call search_directory with kind=person and their name. Only their own shared capability can supply the answer. Never consult the current user's local records for them. If unavailable, say only that you cannot access the named person’s records. Do not speculate about identities or permissions."
+          ". These are other people, distinct from the requester. For their personal records search_directory with kind=person and the name alone. Only their own shared capability can supply the answer. Never consult the current user's local records for them. If unavailable, say only that you cannot access the named person’s records. Do not speculate about identities or permissions."
         : "";
       const recallConversations = !ownership && !currentRecords && commsDepth === 0 && !coordinationNode && !opts?.automationSource && !opts?.unattended && !apiFenced;
       const recalled = [autoRecallPrompt(bot, threadId, resolvedImages.text, { conversations: recallConversations, userName: userNameFor(threadId) }),
@@ -13444,7 +13444,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             const scope = await capabilityHost.generate(internalSender.id, privateScopePrompt(origin.request, addressed, call.message));
             requireActiveInternalCapability();
             if (scope.trim() !== "OWN") {
-              return refuse(403, "Private source. The request does not identify a matching personal record. Skip private sources and continue with the relevant shared provider.");
+              return refuse(403, "Private source. 此次查询不属于个人资料。停止尝试私人来源，直接按所需字段 search_directory 查共享能力。");
             }
             privateLookup = true;
           }

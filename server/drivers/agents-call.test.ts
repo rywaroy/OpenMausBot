@@ -25,6 +25,14 @@ it("keeps directory guidance scoped to the relevant record owner", async () => {
   ctx.client.api = async () => ({ entries: [{ kind: "person", name: "Ada", capabilities: [] }] });
   const person = await callTool("search_directory", { query: "Ada" }, ctx);
   expect(JSON.parse(person.text).guidance).toContain("exact owner");
+  ctx.client.api = async () => ({ entries: [{ kind: "person", name: "Ada" }], total: 1, shared: [] });
+  const unavailable = await callTool("search_directory", { kind: "person", query: "Ada" }, ctx);
+  expect(JSON.parse(unavailable.text).guidance).toContain("visible to you");
+  ctx.client.api = async () => ({ entries: [{ kind: "agent", name: "Archive", target: "@d-a1234567",
+    capabilities: ["Retrieve records"], owner: { name: "Team", email: "team@example.com" }, online: true, similarity: 0.86 }], total: 1 });
+  const published = await callTool("search_directory", { query: "records" }, ctx);
+  expect(JSON.parse(published.text).entries).toEqual([{ name: "Archive", target: "@d-a1234567",
+    capabilities: ["Retrieve records"], workspace: "Team", online: true }]);
   ctx.client.api = async () => ({ entries: [{ kind: "agent", name: "Archive" }, { kind: "person", name: "Ada" }] });
   const service = await callTool("search_directory", { query: "Archive" }, ctx);
   expect(JSON.parse(service.text).guidance).toContain("coordinate_bots");
