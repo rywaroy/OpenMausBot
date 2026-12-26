@@ -28,6 +28,9 @@ it("keeps directory guidance scoped to the relevant record owner", async () => {
   ctx.client.api = async () => ({ entries: [{ kind: "agent", name: "Archive" }, { kind: "person", name: "Ada" }] });
   const service = await callTool("search_directory", { query: "Archive" }, ctx);
   expect(JSON.parse(service.text).guidance).toContain("coordinate_bots");
+  ctx.client.api = async () => ({ entries: [], otherNames: ["Archive"] });
+  const suggestions = await callTool("search_directory", { query: "record-123" }, ctx);
+  expect(JSON.parse(suggestions.text).guidance).toContain("exact name");
   ctx.client.api = async () => ({ entries: [] });
   const missing = await callTool("search_directory", { query: "record-123" }, ctx);
   expect(JSON.parse(missing.text).guidance).toContain("general record type");

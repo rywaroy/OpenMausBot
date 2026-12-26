@@ -29,6 +29,10 @@ it("syncs changes without sending the query and prioritizes saved agents only am
   const search = async (query: string) => (await searchLocal(index, directoryQuery.parse({ query }))).entries.map(e => e.name);
   expect(await search("Expenses")).toEqual(["Expenses"]);
   expect(embed).not.toHaveBeenCalled();
+  const exact = await searchLocal(index, { ...directoryQuery.parse({ query: "Travel costs" }), suggestNames: true });
+  expect(exact.otherNames).toBeUndefined();
+  const result = await searchLocal(index, { ...directoryQuery.parse({ query: "missing" }), suggestNames: true });
+  expect(result.otherNames).toEqual(["Booking"]);
   index.pin("remote-company-c", true);
   expect(await search("酒店住宿标准")).toEqual(["Travel costs", "Expenses"]);
   index.pin("remote-company-b", true);

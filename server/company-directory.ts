@@ -54,7 +54,7 @@ export async function searchLocal(index: {
   rows: Map<string, { entry: DirectoryEntry; vectors: Float32Array }>;
   saved: Set<string>;
   semantic: boolean;
-}, input: DirectoryQuery): Promise<DirectoryPage> {
+}, input: DirectoryQuery & { suggestNames?: boolean }): Promise<DirectoryPage & { otherNames?: string[] }> {
   const rows = [...index.rows.values()].filter(({ entry }) => !input.savedOnly || (entry.target && index.saved.has(entry.target)));
   const keyword = lexicalMatches(rows.map(r => r.entry), input);
   const exact = keyword.some(({ entry }) => normalize(entry.name) === normalize(input.query) || entry.owner?.email === input.query);
@@ -97,5 +97,13 @@ export async function searchLocal(index: {
   }
   const ordered = [...ranked.values()].sort((a, b) => b.score - a.score);
   const entries = ordered.slice(input.offset, input.offset + input.limit).map(r => r.entry);
-  return { entries, total: ranked.size, semantic: index.semantic };
+  const page = { entries, total: ranked.size, semantic: index.semantic };
+  if (input.suggestNames && !input.offset && !input.owner && input.query && !exact && input.kind !== "person" &&
+    entries.length < input.limit && !entries.some(e => e.kind === "person")) {
+    const names = new Set(rows.flatMap(({ entry }) =>
+      entry.target && entry.online !== false && includesKind(entry, input.kind) ? [entry.name] : []));
+    for (const match of entries) names.delete(match.name);
+    if (names.size && names.size <= 24) return { ...page, otherNames: [...names] };
+  }
+  return page;
 }

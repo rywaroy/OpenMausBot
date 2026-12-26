@@ -86,7 +86,7 @@ export function directoryLink({ origin, cookie, people }: { origin: string; cook
       index.pin(target, saved, owner);
       return true;
     },
-    async search(input: DirectoryQuery, refresh = false, owner = "") {
+    async search(input: DirectoryQuery & { suggestNames?: boolean }, refresh = false, owner = "") {
       if (!index.ready || refresh) await index.refresh();
       return searchLocal({ rows: index.rows, semantic: index.semantic, saved: index.savedFor(owner) }, input);
     },
