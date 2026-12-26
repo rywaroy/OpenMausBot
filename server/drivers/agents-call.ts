@@ -1,3 +1,4 @@
+import type { DirectoryEntry } from "../../shared/company-directory.ts";
 // Runs one agents tool: check arguments, call the harness, render the model's text. Stateless;
 // per-turn limits are the harness's, since one proxy can serve many turns of a warm engine.
 import { agentsCallMember, resolveAgentsCall } from "../../shared/agents-tool-names.ts";
@@ -327,12 +328,16 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   }
   if (name === "search_directory") {
     const result = await api("/api/internal/search-directory", { method: "POST", body: JSON.stringify(args) });
-    return { text: JSON.stringify({
-      ...result,
-      guidance: args.kind === "person" || (Array.isArray(result.entries) && result.entries.some(entry => entry.kind === "person"))
-        ? "A person entry identifies the owner. Only use a matching capability from that exact owner. If necessary search for agents by owner email. Without a relevant target, say you have no access and stop. Never substitute your own notes, past answers or public sources. Do not infer who else has access."
-        : "Use the exact target of the best provider for the requested output. Use coordinate_bots for remote-workspace targets. A matching shared source needs no search of personal records. Use each identifier already known. Avoid polling another provider for the same fact.",
-    }) };
+    const entries = result.entries as DirectoryEntry[];
+    let guidance: string;
+    if (args.kind === "person" || args.owner || entries[0]?.kind === "person") {
+      guidance = "Use only a relevant capability from this exact owner. If necessary search for agents by owner email. Without a relevant target report your lack of access and stop. Never substitute your own notes, past answers or public sources. Do not infer who else has access.";
+    } else if (!entries.length) {
+      guidance = "This index describes capabilities, not individual records. For a shared lookup retry once by the general record type and desired output without specific names, codes or dates. Never substitute private notes.";
+    } else {
+      guidance = "Results ranked by relevance. Choose the first relevant provider that returns the REQUESTED OUTPUT. Pass any supplied identifier unchanged, without guessing its type or translating it through another provider. For remote-workspace use coordinate_bots with just bot_ids and a concise message. Skip personal stores and status checks.";
+    }
+    return { text: JSON.stringify({ ...result, guidance }) };
   }
   if (name === "use_capability") {
     const result = await api("/api/internal/use-capability", { method: "POST", body: JSON.stringify(args) });

@@ -63,6 +63,16 @@ export function directoryLink({ origin, cookie, people }: { origin: string; cook
     worker: (body: object, signal: AbortSignal) => request(signal, body, "worker"),
     people: people ? async () => await request(AbortSignal.timeout(8000), undefined, "people") as { items: { booked?: Appointment }[] } : undefined,
     savedAgents,
+    mentionedPeople(text: string) {
+      const mentions = [];
+      const query = text.toLowerCase();
+      for (const { entry } of index.rows.values()) {
+        if (entry.kind !== "person" || !entry.owner || entry.owner.official) continue;
+        const { name, email } = entry.owner;
+        if (query.includes(email.toLowerCase()) || (name && query.includes(name.toLowerCase()))) mentions.push(name);
+      }
+      return mentions;
+    },
     get(id: string): PublishedPeer | undefined {
       const target = canonicalTarget("remote-" + id);
       const service = [...index.rows.values()].find(({ entry }) => isPublished(entry) && canonicalTarget(entry.target!) === target)?.entry;

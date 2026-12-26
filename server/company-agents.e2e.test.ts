@@ -117,8 +117,14 @@ it("restricts published capabilities and requires two distinct owner approvals",
   });
   onTestFinished(() => service.close());
   const { url: origin, dataDir } = service.info;
+  const cookieName = sessionCookieName(Number(new URL(origin).port), loadEnvironmentId(dataDir));
+  const link = connectWorkspace({ origin, cookie: cookieName + "=" + tokens[0], people: true });
+  await link.sync();
+  expect(link.mentionedPeople("小明的记录")).toEqual(["小明"]);
+  expect(link.mentionedPeople("For SAM@example.test")).toEqual(["Sam"]);
+  expect(link.mentionedPeople("我的记录")).toEqual([]);
   const clients = tokens.map(token => {
-    const cookie = sessionCookieName(Number(new URL(origin).port), loadEnvironmentId(dataDir)) + "=" + token;
+    const cookie = cookieName + "=" + token;
     return (body?: object) => fetch(origin + "/api/company/exchanges", {
       method: body ? "POST" : "GET", headers: { cookie, origin, "content-type": "application/json" }, body: JSON.stringify(body),
     });

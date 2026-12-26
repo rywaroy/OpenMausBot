@@ -20,6 +20,19 @@ function context(overrides: Partial<ToolCallContext> = {}): ToolCallContext {
   };
 }
 
+it("keeps directory guidance scoped to the relevant record owner", async () => {
+  const ctx = context();
+  ctx.client.api = async () => ({ entries: [{ kind: "person", name: "Ada", capabilities: [] }] });
+  const person = await callTool("search_directory", { query: "Ada" }, ctx);
+  expect(JSON.parse(person.text).guidance).toContain("exact owner");
+  ctx.client.api = async () => ({ entries: [{ kind: "agent", name: "Archive" }, { kind: "person", name: "Ada" }] });
+  const service = await callTool("search_directory", { query: "Archive" }, ctx);
+  expect(JSON.parse(service.text).guidance).toContain("coordinate_bots");
+  ctx.client.api = async () => ({ entries: [] });
+  const missing = await callTool("search_directory", { query: "record-123" }, ctx);
+  expect(JSON.parse(missing.text).guidance).toContain("general record type");
+});
+
 describe("send_voice_note", () => {
   it("refuses a missing or blank note with the shape a retry needs", async () => {
     for (const args of [{}, { text: "   " }]) {
