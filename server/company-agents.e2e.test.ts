@@ -39,7 +39,7 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   expect((await fetch(endpoint)).status).toBe(403);
   const local = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true }, [], undefined, undefined, (config, dir) => {
     const routes = join(dir, "private-scope.json");
-    writeFileSync(routes, JSON.stringify({ "LOOKUP-JOB": "SKIP" }));
+    writeFileSync(routes, JSON.stringify({ "from my own journal": "OWN", "LOOKUP-JOB": "SKIP" }));
     config.instances.claude.environment = { ...config.instances.claude.environment, FAKE_CLAUDE_TEXT_ROUTES: routes };
     writeFileSync(join(dir, "company-link.json"), JSON.stringify({ origin, cookie }), { mode: 0o600 });
   });
@@ -65,12 +65,20 @@ it("discovers a published service, returns a private lookup to the Personal Agen
       { tool: "search_directory", arguments: { kind: "person", query: "Robin" } },
       { arguments: { bot_ids: [other.id], message: "Check my own records instead" }, expectError: true, capture: { denied: "(another person)" } },
       { ...steps[1], arguments: { bot_ids: ["@d-" + bot.id.slice(0, 8)], message: question } },
-    ], reply: "Owner received {{result}}, blocked substitute for {{denied}}, {{cached}}, {{scope}}" }] },
-    [other.id]: { script: [{ key: "ask", match: ["LOOKUP-JOB"], steps, reply: "Specialist received {{result}}" }] },
+    ], reply: "Owner received {{result}}, blocked substitute for {{denied}}, {{cached}}, {{scope}}" }, {
+      key: "both", match: ["MIXED-JOB"], steps: [
+        { tool: "search_directory", arguments: { kind: "person", query: "Robin" } },
+        { arguments: { bot_ids: [other.id], message: "READ-OWN-ENTRY" }, capture: { note: "(MY-ENTRY)" } },
+      ], reply: "My entry: {{note}}",
+    }] },
+    [other.id]: { script: [
+      { key: "ask", match: ["LOOKUP-JOB"], steps, reply: "Specialist received {{result}}" },
+      { key: "own", match: ["READ-OWN-ENTRY"], reply: "MY-ENTRY" },
+    ] },
   }));
-  const send = async (id: string, threadId: string) => {
+  const send = async (id: string, threadId: string, text = "LOOKUP-JOB") => {
     const sent = await fetch(url + "/api/bots/" + id + "/messages", { method: "POST",
-      headers: { origin: url, "content-type": "application/json" }, body: JSON.stringify({ text: "LOOKUP-JOB", threadId }) });
+      headers: { origin: url, "content-type": "application/json" }, body: JSON.stringify({ text, threadId }) });
     expect(sent.status, await sent.text()).toBeLessThan(300);
   };
   const history = async (base: string, id: string) => {
@@ -87,6 +95,9 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   expect(turns.every(turn => turn.includes("Search handbook"))).toBe(true);
   expect(docs.calls).toEqual(Array(2).fill({ name: "search", arguments: { query: question } }));
   expect(await history(origin, bot.activeTaskId)).not.toContain(question);
+  const agenda = Array.from({ length: 20 }, (_, i) => "Agenda item " + i + " for review").join("\n");
+  await send(owner.id, owner.threadId, "MIXED-JOB: Check Robin's entry. " + agenda + "\nSeparately, retrieve the entry from my own journal.");
+  await expect.poll(() => history(url, owner.threadId), { timeout: hostTimeout(15_000) }).toContain("My entry: MY-ENTRY");
   const localDirectory = url + "/api/bots/" + owner.id + "/directory";
   expect(await (await fetch(localDirectory + "?query=Handbook&semantic=true")).json()).toMatchObject({ total: 1 });
   const pin = await fetch(localDirectory, { method: "PUT", headers: { origin: url, "content-type": "application/json" },

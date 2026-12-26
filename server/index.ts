@@ -8107,7 +8107,9 @@ async function beginTurn(
       }
       // One reachability rule: a bot is never told about a peer that coordinate_bots would refuse.
       const sectionPeers = personalReach.peers(store.bots, bot, threadId);
-      const directory = workspaceLink && agentsMounted ? createDirectoryTurn() : undefined;
+      const directRequest = requestOrigin.kind === "user" && !opts?.origin && !continuation && requestMessageId === userMessage.id
+        ? userMessage.text : undefined;
+      const directory = workspaceLink && agentsMounted ? createDirectoryTurn(directRequest) : undefined;
       if (agentsMounted) {
         integrations.agents = agentsIntegration(bot.id, threadId, commsDepth, skillAuthoring, dispatchClaimId, opts?.coordination?.id, worksInWorkspace, opts?.automationSource !== undefined, directory);
       }
@@ -13441,7 +13443,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             if (targets.length !== 1 || destination || origin.kind !== "user") {
               return refuse(403, "Private source. Send the owner's private lookup to its source alone.");
             }
-            const scope = await capabilityHost.generate(internalSender.id, privateScopePrompt(origin.request, addressed, call.message));
+            const request = quoteInNote(internalCapability.directory?.directRequest ?? origin.request, 20000);
+            const scope = await capabilityHost.generate(internalSender.id, privateScopePrompt(request, addressed, call.message));
             requireActiveInternalCapability();
             if (scope.trim() !== "OWN") {
               return refuse(403, internalCapability.personTargets

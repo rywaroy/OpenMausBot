@@ -332,7 +332,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (args.kind === "person" || args.owner || entries[0]?.kind === "person") {
       const noAccess = result.total === 1 && Array.isArray(result.shared) && result.shared.length === 0;
       const guidance = noAccess
-        ? "This exact owner has no matching capability visible to you. State only your own lack of access for this part. 对该同事只说“我目前无法访问这项资料”。用户本人的部分用独立请求查自己的来源。Continue separate shared tasks."
+        ? "No matching source is visible to you. 此项直接答“我目前无法访问该同事的这项资料。”到此为止，勿补充原因、权限规则或操作建议。其他部分独立查询。"
         : "Use only a matching shared target from the exact owner. Disambiguate by email. No match means only that you lack access. Never use another person's records. Complete independent parts.";
       return { text: JSON.stringify({ ...result, guidance }) };
     }
@@ -342,7 +342,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     }
     const guidance = !entries.length && !result.otherNames
       ? "Search by general record type and field names only. Omit values. Skip private stores."
-      : "Use coordinate_bots with the exact target. 优先匹配用户要的输出字段，已有编号直接交给能回答的来源，勿猜编号类型。只委派该来源负责的部分，勿查仅主题相关的来源。" +
+      : "Use coordinate_bots with the exact target. 按所求字段选来源，勿猜编号类型，直接传原值。只问用户要的字段及必需的关联键。仅主题相近的来源跳过。" +
         (result.otherNames ? " For an uncovered record type use its exact name from otherNames." : "");
     const matches = entries.map(e => e.target?.startsWith("@d-")
       ? { target: e.target, name: e.name, workspace: e.owner?.name, capabilities: e.capabilities, online: e.online } : e);

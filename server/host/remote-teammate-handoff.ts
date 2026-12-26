@@ -188,7 +188,7 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
         const origin = coordinator.node(context.generation)?.origin;
         return { status: 200, body: { requestId: publishedRequest, result,
           request: origin?.kind === "user" ? origin.request : undefined,
-          message: "逐项对照原问题。关联对象仍有待查字段时，拿中间编号或名称查对应来源。当前来源负责的字段只采用原文明示内容，未给出的属性答“记录未说明”。数值的单位只属于原字段，不可推定另一环节的规则。Never repeat a write." } };
+          message: "逐项核对。只查到中间标识，或来源缺少查询键时，先找映射关系再查所求字段。以原文为准，人名、编号和数值逐字照录。每个值和单位仅适用于原字段，其余属性缺依据答“记录未说明”。Never repeat a write." } };
       }
     }
     return withTargetsHere(call, here, { receipts, refused, message: `Handed to a teammate on another server. ${call.reply === "none" ? "Nothing comes back from a one-way notice." : "Finish your turn now: its reply resumes you when it is back."}` }, local);

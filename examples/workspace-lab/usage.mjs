@@ -3,6 +3,7 @@ import { existsSync, globSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { deepseekStepUsage } from "../../server/drivers/acp/deepseek-usage.ts";
+import { quoteInNote } from "../../server/peer-provenance.ts";
 import { runner, teams } from "./catalog.mjs";
 
 const root = resolve(process.env.LAB);
@@ -52,7 +53,7 @@ for (const [workspace] of [runner, ...teams]) {
         if (workspace === runner[0]) {
           if (prompt.startsWith("Classify one proposed private lookup.")) {
             const { request } = JSON.parse(prompt.split("\n").at(-1));
-            const parent = rows.find(r => r.question === request && r.at <= session.createdAt && r.at + r.elapsedMs >= session.createdAt);
+            const parent = rows.find(r => r.at <= session.createdAt && r.at + r.elapsedMs >= session.createdAt && quoteInNote(r.question, 20000) === request);
             code = parent?.code;
             provider = "personal";
             scope = true;
