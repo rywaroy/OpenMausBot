@@ -331,13 +331,13 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const entries = result.entries as DirectoryEntry[];
     let guidance: string;
     if (args.kind === "person" || args.owner || entries[0]?.kind === "person") {
-      guidance = "Use only a relevant capability from this exact owner. If necessary search for agents by owner email. Without a relevant target report your lack of access and stop. Never substitute your own notes, past answers or public sources. Do not infer who else has access.";
+      guidance = "Use only a relevant target from this exact owner. Disambiguate multiple people by email. For a unique owner, shared lists the currently accessible targets. If none fits, finish now with only your own lack of access. 只说我无法访问，勿推断他人权限或改查本人的资料。";
     } else if (result.otherNames) {
-      guidance = "Use coordinate_bots now with the target that supplies the requested fields. Pass any given identifier unchanged. Skip sources that only explain the identifier, and private stores. Ask one provider for all related fields. Only if no match fits, search once by an exact name from otherNames. Do not browse or repeat.";
+      guidance = "Use coordinate_bots now with the target that supplies the requested fields. Pass any given identifier unchanged. Skip sources that only explain the identifier, and private stores. Ask one provider for all related fields. If supplementing an earlier answer, require a capability explicitly covering that missing field. Similar topics alone are insufficient. If none fits, stop and state the gap. Only if no match fits, search once by an exact name from otherNames. Do not browse or repeat.";
     } else if (!entries.length) {
       guidance = "This index describes capabilities, not individual records. For a shared lookup retry once by the general record type and desired output without specific names, codes or dates. Never substitute private notes.";
     } else {
-      guidance = "Results ranked by relevance. Choose the first relevant provider that returns the REQUESTED OUTPUT. Pass any supplied identifier unchanged, without guessing its type or translating it through another provider. For remote-workspace use coordinate_bots with just bot_ids and a concise message. Skip personal stores and status checks.";
+      guidance = "Ranked by similarity only. Use a provider only if its capability covers the REQUESTED OUTPUT. If seeking a missing detail and none covers it, report unknown and stop. Pass any supplied identifier unchanged, without guessing its type or translating it through another provider. For remote-workspace use coordinate_bots with just bot_ids and a concise message. Skip personal stores and status checks.";
     }
     return { text: JSON.stringify({ ...result, guidance }) };
   }

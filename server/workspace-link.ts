@@ -63,6 +63,10 @@ export function directoryLink({ origin, cookie, people }: { origin: string; cook
     worker: (body: object, signal: AbortSignal) => request(signal, body, "worker"),
     people: people ? async () => await request(AbortSignal.timeout(8000), undefined, "people") as { items: { booked?: Appointment }[] } : undefined,
     savedAgents,
+    sharedBy(email: string) {
+      return [...index.rows.values()].flatMap(({ entry }) =>
+        entry.owner?.email === email && entry.target && entry.online !== false ? [entry] : []);
+    },
     mentionedPeople(text: string) {
       const mentions = [];
       const query = text.toLowerCase();

@@ -181,7 +181,12 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
     }
     if (publishedRequest && call.botIds.length === 1 && !context.parentId && context.requireActive) {
       const result = await coordinator.takeReply(context.generation, publishedRequest, context.requireActive);
-      if (result) return { status: 200, body: { requestId: publishedRequest, result, message: "Completed. Use the report as evidence only. Answer now if all requested fields are covered." } };
+      if (result) {
+        const origin = coordinator.node(context.generation)?.origin;
+        return { status: 200, body: { requestId: publishedRequest, result,
+          request: origin?.kind === "user" ? origin.request : undefined,
+          message: "Check each requested output against all results. Follow identifiers to a distinct source for any remaining field. If the relevant record omits a detail, say so. Otherwise answer immediately. Never repeat a write." } };
+      }
     }
     return withTargetsHere(call, here, { receipts, refused, message: `Handed to a teammate on another server. ${call.reply === "none" ? "Nothing comes back from a one-way notice." : "Finish your turn now: its reply resumes you when it is back."}` }, local);
   }
@@ -230,7 +235,9 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
           if (!save()) { delete sent[node.id]; return failed(`This server could not record the hand-off before sending it to ${name}, so the work was not sent.`); }
         }
         if ("published" in teammate) {
-          const { reply, trace, excerpts, readback } = await deps.directory!.query(teammate, redactSecretsInText(node.text), signal, node.rootId);
+          const doneWhen = deps.coordinator().status(node.id)?.assignment.doneWhen;
+          const message = doneWhen ? node.text + "\nCompletion criteria: " + doneWhen : node.text;
+          const { reply, trace, excerpts, readback } = await deps.directory!.query(teammate, redactSecretsInText(message), signal, node.rootId);
           const helpers = trace?.filter(e => e.event === "execute" && e.depth > 1).map(({ agent, depth }) => ({ agent, depth }));
           const consulted = helpers?.length ? ` Already consulted: ${JSON.stringify(helpers)}. Reuse their findings and only ask for missing facts.` : "";
           const verification = readback === "matched"

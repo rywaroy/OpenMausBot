@@ -60,8 +60,9 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
     return available[selected.index];
   }
 
-  async function invoke(input: unknown, thread: string) {
+  async function invoke(input: unknown, thread: string, personTargets?: Set<string>) {
     const { target, mode, request } = invocation.parse(input);
+    if (personTargets && !personTargets.has(target)) return { error: "Select a shared capability of the requested person." };
     const [encoded, suffix] = target.slice("remote-person-".length).split(".");
     const agent = suffix?.startsWith("agent-") ? suffix.slice(6) : undefined;
     const capability = agent ? undefined : suffix;

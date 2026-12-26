@@ -1617,6 +1617,7 @@ type InternalCapability = {
   turnStartedAt?: number;
   roomPosts?: number;
   delegatedThisTurn?: Set<string>;
+  personTargets?: Set<string>;
   externalRuntime?: ExternalRuntimeGrant;
   /** A Team Cloud member's own connected-apps bridge: their person key. */
   connectorsFor?: string;
@@ -13030,13 +13031,20 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (!directoryAllowed || !workspaceLink) return json(res, 403, { error: "Directory discovery requires an owner-initiated private task." });
         const input = directoryQuery.safeParse(await readInternalBody());
         if (!input.success) return json(res, 400, { error: "Invalid directory query." });
-        return json(res, 200, await workspaceLink.search({
+        const page = await workspaceLink.search({
           ...input.data, kind: directoryOwner ? "published" : input.data.kind, limit: 6, suggestNames: true,
-        }, false, directoryOwner));
+        }, false, directoryOwner);
+        if (!directoryOwner && (input.data.owner || (input.data.kind === "person" && input.data.query))) {
+          const email = input.data.owner ?? (page.total === 1 ? page.entries[0]?.owner?.email : undefined);
+          const shared = email ? workspaceLink.sharedBy(email) : [];
+          internalCapability.personTargets = new Set(shared.map(entry => entry.target!));
+          return json(res, 200, { ...page, shared });
+        }
+        return json(res, 200, page);
       }
       if (method === "POST" && path === "/api/internal/use-capability") {
         if (!directoryAllowed || directoryOwner || (handoffId && coordinator.node(handoffId)?.rootId !== handoffId) || !peerAssistant) return json(res, 403, { error: "Only the Personal Agent in a private owner turn can use a capability." });
-        return json(res, 200, await peerAssistant.invoke(await readInternalBody(), internalCapability.threadId));
+        return json(res, 200, await peerAssistant.invoke(await readInternalBody(), internalCapability.threadId, internalCapability.personTargets));
       }
       if (method === "GET" && path === "/api/internal/agents") {
         const sender = internalSender;
@@ -13592,6 +13600,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }).safeParse(await readInternalBody());
         if (!parsed.success) return json(res, 400, { error: coordinateTooLong(parsed.error.issues) ?? `Provide 1-4 distinct botIds and a message of 1-${coordinateMessageMax} characters; thread is standing, new or the id of a thread you opened on that teammate, title one line of at most 80 characters, reply is resume or none, consult is a boolean, done_when at most 1000 characters, files at most 5 paths.` });
         const { groupId, botIds, message, reason, rework, thread, title, reply, consult, inMyFolder, done_when: doneWhen, answers, files: paths } = parsed.data;
+        const { personTargets } = internalCapability;
+        if (personTargets && botIds.some(id => !personTargets.has(id))) {
+          return json(res, 403, { error: "This lookup is for another person. Use only that owner's returned targets. If none applies, state that you cannot access the requested records and stop." });
+        }
         const callRun = activeRoutineRunForThread(internalCapability.threadId) ?? undefined, result = await handoffFiles.coordinate({ paths, answers, senderId: internalSender.id, recipients: botIds.length, saveOne: async (path) => saveTurnFile(internalCapability, internalSender.id, await attachmentVmForTurn(internalCapability), path, undefined, true),
           send: (files) => coordinateBots({ groupId, botIds, message, reason: reason || undefined, rework, thread, title: title || undefined, reply, consult, inMyFolder, doneWhen: doneWhen || undefined, ...(answers ? { answers } : {}), ...(files ? { files } : {}), ...(thread === "new" ? { oneShot: true as const } : {}) }) }); refusedHandoffs.settled(internalCapability.threadId, internalSender, botIds, result.status, callRun);
         return json(res, result.status, result.body);

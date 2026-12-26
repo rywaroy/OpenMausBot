@@ -68,7 +68,7 @@ for (const [workspace] of [runner, ...teams]) {
 const parents = new Map();
 for (const step of [...decisions.values()].sort((a, b) => a.started - b.started)) {
   const active = remote.filter(j => j.created_at <= step.started && j.finished_at >= step.started);
-  const direct = active.filter(j => j.brief === step.message);
+  const direct = active.filter(j => j.brief === step.message || step.message.startsWith(j.brief + "\nCompletion criteria: "));
   const candidates = direct.length ? direct : active.filter(j => j.row.visited.includes(step.agent));
   const codes = new Set(candidates.map(j => j.row.code));
   if (codes.size > 1) {

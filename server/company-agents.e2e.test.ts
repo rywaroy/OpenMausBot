@@ -50,7 +50,11 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   const steps = [{ tool: "search_directory", arguments: { query: "handbook" } },
     { arguments: { bot_ids: ["remote-company-" + bot.id], message: question }, capture: { result: "(HANDBOOK-RESULT)" } }];
   writeFileSync(plan, JSON.stringify({
-    [owner.id]: { script: [{ key: "ask", match: ["LOOKUP-JOB"], steps, reply: "Owner received {{result}}" }] },
+    [owner.id]: { script: [{ key: "ask", match: ["LOOKUP-JOB"], steps: [
+      ...steps,
+      { tool: "search_directory", arguments: { kind: "person", query: "Robin" } },
+      { arguments: { bot_ids: [other.id], message: "Check my own records instead" }, expectError: true, capture: { denied: "(another person)" } },
+    ], reply: "Owner received {{result}}, blocked substitute for {{denied}}" }] },
     [other.id]: { script: [{ key: "ask", match: ["LOOKUP-JOB"], steps, reply: "Specialist received {{result}}" }] },
   }));
   const send = async (id: string, threadId: string) => {
@@ -64,7 +68,7 @@ it("discovers a published service, returns a private lookup to the Personal Agen
     return response.text();
   };
   await send(owner.id, owner.threadId);
-  await expect.poll(() => history(url, owner.threadId), { timeout: hostTimeout(15_000) }).toContain("Owner received HANDBOOK-RESULT");
+  await expect.poll(() => history(url, owner.threadId), { timeout: hostTimeout(15_000) }).toContain("Owner received HANDBOOK-RESULT, blocked substitute for another person");
   await send(other.id, other.activeTaskId);
   await expect.poll(() => history(url, other.activeTaskId), { timeout: hostTimeout(15_000) }).toContain("Specialist received HANDBOOK-RESULT");
   const turns = readFileSync(plan + ".evidence.jsonl", "utf8").trim().split("\n");
@@ -254,7 +258,8 @@ it("publishes selected MCP operations, resolves saved agents on startup and cons
     "Name these capabilities": JSON.stringify({ items: [{ index: 0, name: "Read", description: "Read one record" }] }),
     "EDITOR-RESULT": JSON.stringify({ action: "answer", answer: "COMBINED" }),
     "after-refresh": JSON.stringify({ action: "answer", answer: "saved", excerpts: ["after-refresh", "absent"] }),
-    "WRITE-PROBE": JSON.stringify({ action: "tool", index: 2, args: { value: "sample" } }),
+    "WRITE-PROBE": JSON.stringify({ action: "tool", index: 2, args: { value: "sample" }, final: false }),
+    "WRITE-DIRECT": JSON.stringify({ action: "tool", index: 2, args: { value: "sample" } }),
     "remote execution recorded": JSON.stringify({ action: "ask", id: "remote-company-" + helper, question: "EDIT-SUBTASK" }),
     "REVIEW-DONE": JSON.stringify({ action: "answer", answer: "EDITOR-RESULT" }),
     "Review content": JSON.stringify({ action: "ask", id: "remote-company-" + reviewer, question: "REVIEW-SUBTASK" }),
@@ -307,8 +312,12 @@ it("publishes selected MCP operations, resolves saved agents on startup and cons
   expect(docs.calls.slice(-3)).toEqual([
     { name: "snapshot", arguments: {} }, { name: "update", arguments: { value: "sample" } }, { name: "snapshot", arguments: {} },
   ]);
+  record = "empty";
+  expect(await link.query(agent, "WRITE-DIRECT", AbortSignal.timeout(15000))).toMatchObject({
+    readback: "matched", excerpts: ["sample"], trace: [{ agent: "Archives", readback: "matched" }],
+  });
   record = "sample";
-  expect(await link.query(agent, "WRITE-PROBE", AbortSignal.timeout(15000))).toMatchObject({
+  expect(await link.query(agent, "WRITE-DIRECT", AbortSignal.timeout(15000))).toMatchObject({
     readback: "unconfirmed", trace: [{ agent: "Archives", readback: "unconfirmed" }],
   });
   await admin(primary, "PUT", { ...settings, enabled: false });
