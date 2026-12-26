@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { agents, favorites, members, runner, teams } from "./catalog.mjs";
+const descriptions = process.env.LAB_DESCRIPTIONS && JSON.parse(readFileSync(process.env.LAB_DESCRIPTIONS));
 async function connect(port) {
   const origin = "http://127.0.0.1:" + port;
   async function api(path, method = "GET", body) {
@@ -25,7 +27,7 @@ await Promise.all(teams.map(async ([team, , port]) => {
     if (!skill || unavailable.length || !tools.some(t => t.mcp.tool === "read_records")) throw Error(name);
     const bindings = [skill, ...tools].map(({ id, revision }) => ({ id, revision }));
     await api(path, "PUT", {
-      enabled: true, readFirst: tools.find(t => t.mcp.tool === "read_records").id, capabilities: [...new Set([...settings.capabilities, skill.description.slice(0, 100)])], bindings,
+      enabled: true, readFirst: tools.find(t => t.mcp.tool === "read_records").id, capabilities: descriptions?.[key] ?? [...new Set([...settings.capabilities, skill.description.slice(0, 100)])], bindings,
     });
     console.log(name, skill.name, tools.map(t => t.mcp.tool));
   }

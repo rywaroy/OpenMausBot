@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { canonicalTarget, directoryQuery, member, publishedTarget, type CollaborationEvent, type DirectoryEntry } from "../../shared/company-directory.ts";
+import { canonicalTarget, directoryQuery, member, publishedTarget, type AgentReply, type CollaborationEvent, type DirectoryEntry } from "../../shared/company-directory.ts";
 import { searchDirectory } from "../company-directory.ts";
 import { directoryLink, type WorkspaceLink } from "../workspace-link.ts";
 import { batchQuery, directoryIndex } from "../directory-sync.ts";
@@ -73,19 +73,20 @@ export function agentDirectory(deps: {
     }
     const signal = AbortSignal.any([abort, task.deadline]);
     const trace: CollaborationEvent[] = [];
-    async function execute(target: string, message: string, ancestors: string[]): Promise<string> {
+    async function execute(target: string, message: string, ancestors: string[]): Promise<AgentReply> {
       signal.throwIfAborted();
       const agent = providers(email).find(p => p.target === target);
       if (!agent) throw new ServiceError(404, "Agent unavailable.");
       if (!agent.online) throw new ServiceError(503, "Agent offline.");
-      if (ancestors.includes(target)) return "Delegation declined: this agent is already working on this branch. Report the missing information.";
+      if (ancestors.includes(target)) return { reply: "Delegation declined: this agent is already working on this branch. Report the missing information." };
       const key = JSON.stringify([target, message.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ")]);
-      if (task.requests.has(key)) return "This same request was already delegated. Use the existing evidence and report any gaps.";
+      if (task.requests.has(key)) return { reply: "This same request was already delegated. Use the existing evidence and report any gaps." };
       const depth = ancestors.length + 1;
-      if (depth > maxDepth || task.requests.size >= maxRequests) return "Collaboration budget reached. Return partial findings and remaining gaps.";
+      if (depth > maxDepth || task.requests.size >= maxRequests) return { reply: "Collaboration budget reached. Return partial findings and remaining gaps." };
       task.requests.add(key);
       const event = { agent: agent.name, workspace: agent.workspace?.name, depth, target };
-      trace.push({ ...event, event: "execute" });
+      const execution: CollaborationEvent = { ...event, event: "execute" };
+      trace.push(execution);
       const path = [...ancestors, target];
       const entries = visible.filter(p => p.online && !path.includes(p.target)).map(entry);
       const job = {
@@ -99,16 +100,17 @@ export function agentDirectory(deps: {
           trace.push({ ...event, event: page.entries.some(e => e.similarity !== undefined) ? "semantic" : "keyword", matches: page.entries.map(e => e.name) });
           return page.entries;
         },
-        ask: (id, question) => execute(canonicalTarget(id), question, path),
+        ask: async (id, question) => (await execute(canonicalTarget(id), question, path)).reply,
       };
       const reply = agent.session
         ? await relay.dispatch(agent.session, job, help, candidates, task.expires, signal)
         : await deps.agents.run(job, { ...help, known: candidates(agent.saved) }, signal);
       if (!providers(email).some(p => p.target === target && p.revision === agent.revision)) throw new ServiceError(404, "Publication changed.");
+      if (reply.readback) execution.readback = reply.readback;
       return reply;
     }
     const reply = await execute(publishedTarget(input.botId), input.message, []);
-    return { reply, trace };
+    return { ...reply, trace };
   }
 
   const route: RouteHandler = async ({ path, method, req, auth, readBody, json, res, url }) => {

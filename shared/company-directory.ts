@@ -31,13 +31,22 @@ export const publishedTarget = (id: string) => "remote-workspace-" + id;
 export const canonicalTarget = (id: string) => id.replace(/^remote-company-/, "remote-workspace-");
 export const isPublished = (entry: DirectoryEntry) => !!entry.target && canonicalTarget(entry.target).startsWith("remote-workspace-");
 
+const readback = z.enum(["matched", "unconfirmed"]);
+export const agentReply = z.object({
+  reply: z.string().min(1),
+  excerpts: z.array(z.string().max(1200)).max(5).optional(),
+  readback: readback.optional(),
+});
+export type AgentReply = z.infer<typeof agentReply>;
+
 const collaborationEvent = z.object({
   workspace: z.string().optional(),
   target: z.string().optional(),
   agent: z.string(),
   depth: z.number().int().positive(),
+  readback: readback.optional(),
   event: z.enum(["execute", "semantic", "keyword"]),
   matches: z.array(z.string()).optional(),
 });
 export type CollaborationEvent = z.infer<typeof collaborationEvent>;
-export const agentResult = z.object({ reply: z.string().min(1), trace: z.array(collaborationEvent).optional() });
+export const agentResult = agentReply.extend({ trace: z.array(collaborationEvent).optional() });

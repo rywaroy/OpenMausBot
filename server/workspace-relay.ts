@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { fingerprint } from "./capability-sharing.ts";
-import { directoryEntry, publishedTarget } from "../shared/company-directory.ts";
+import { agentReply, directoryEntry, publishedTarget, type AgentReply } from "../shared/company-directory.ts";
 import { capabilities, ServiceError, type Assignment, type Assistance, type workspaceAgents } from "./routes/workspace-agents.ts";
 import type { WorkspaceLink } from "./workspace-link.ts";
 
@@ -14,7 +14,7 @@ export const workerAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("poll"), agents: listing.array() }),
   z.object({ action: z.literal("find"), id, query: z.string().min(1).max(200) }),
   z.object({ action: z.literal("ask"), id, target: z.string(), question: z.string().trim().min(1).max(20000) }),
-  z.object({ action: z.literal("reply"), id, reply: z.string() }),
+  agentReply.extend({ action: z.literal("reply"), id }),
   z.object({ action: z.literal("failed"), id }),
 ]);
 const delivery = z.object({
@@ -31,7 +31,7 @@ export function workspaceRelay() {
   const providers = new Map<string, { session: string; email: string; seen: number; agent: z.infer<typeof listing> }>();
   const pending = new Map<string, {
     session: string; job: Assignment; expires: number; help: Omit<Assistance, "known">; candidates: AssignmentCandidates; delivered: boolean;
-    resolve(reply: string): void; reject(e: Error): void;
+    resolve(reply: AgentReply): void; reject(e: Error): void;
   }>();
 
   async function processAction(session: string, email: string, input: z.infer<typeof workerAction>) {
@@ -62,7 +62,7 @@ export function workspaceRelay() {
     if (!item || item.session !== session || !item.delivered) throw new ServiceError(404, "Assignment unavailable.");
     if (input.action === "find") return item.help.find(input.query);
     if (input.action === "ask") return item.help.ask(input.target, input.question);
-    if (input.action === "reply") item.resolve(input.reply);
+    if (input.action === "reply") item.resolve({ reply: input.reply, readback: input.readback, excerpts: input.excerpts });
     else item.reject(new ServiceError(502, "Provider failed."));
     pending.delete(input.id);
     return { ok: true };
@@ -71,7 +71,7 @@ export function workspaceRelay() {
   function dispatch(session: string, job: Assignment, help: Omit<Assistance, "known">, candidates: AssignmentCandidates, expires: number, signal: AbortSignal) {
     signal.throwIfAborted();
     const id = randomUUID();
-    const promise = new Promise<string>((resolve, reject) => {
+    const promise = new Promise<AgentReply>((resolve, reject) => {
       pending.set(id, { session, job, help, candidates, expires, delivered: false, resolve, reject });
     });
     const cancel = () => pending.get(id)?.reject(signal.reason);
@@ -98,7 +98,7 @@ export function serveWorkspace(link: WorkspaceLink, agents: ReturnType<typeof wo
         find: async query => directoryEntry.array().parse(await link.worker({ action: "find", id, query }, signal)),
         ask: async (target, question) => z.string().parse(await link.worker({ action: "ask", id, target, question }, signal)),
       }, signal);
-      await link.worker({ action: "reply", id, reply }, signal);
+      await link.worker({ action: "reply", id, ...reply }, signal);
     } catch (error) {
       if (!signal.aborted) {
         console.warn("Workspace assignment failed", job.botId, error instanceof Error ? error.name : "unknown");

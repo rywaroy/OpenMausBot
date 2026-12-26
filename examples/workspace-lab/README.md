@@ -17,7 +17,8 @@ into those local homes while running and removes the copies on process exit.
 Keep the lab folder private. Real model calls incur provider usage.
 
 ```sh
-export LAB="$HOME/.openmausbot-lab"
+export LAB="$HOME/.openmausbot-lab-regression"
+export LAB_PORT=19900
 export OMB_SOURCE="$HOME/.openmausbot-dev"
 export OMB_EMBEDDING_DIR="$HOME/.cache/openmausbot/bge-small-zh-v1.5/75c43b069aac4d136ba6bc1122f995fedcfd2781"
 node examples/workspace-lab/setup.mjs
@@ -25,25 +26,40 @@ node examples/workspace-lab/start.mjs
 ```
 
 Setup requires a new folder. Reuse `start.mjs` for subsequent starts. Once
-the workspaces are ready, use another terminal with the same LAB variable.
+the workspaces are ready, use another terminal with the same LAB and LAB_PORT. LAB_PORT shifts every port by the same
+amount. This example uses 19900–19971 to keep the manual lab separate.
 
 ```sh
-export LAB="$HOME/.openmausbot-lab"
+export LAB="$HOME/.openmausbot-lab-regression"
+export LAB_PORT=19900
+export LAB_DESCRIPTIONS=examples/workspace-lab/descriptions.json
 node examples/workspace-lab/publish.mjs
 node examples/workspace-lab/search.mjs
-node examples/workspace-lab/run.mjs --followups
+node examples/workspace-lab/run.mjs --followups --expanded
+node examples/workspace-lab/checks.mjs
 node examples/workspace-lab/summary.mjs
 ```
 
-Publishing scans the installed Skills and MCP schemas, adds the model's
-suggested description, enables a read-only initial lookup and stars three
+Publishing scans the installed Skills and MCP schemas. LAB_DESCRIPTIONS
+freezes the public descriptions across runs. Omit it to use the model's
+suggestions. The script enables a read-only initial lookup and stars three
 agents on the two owner clients. Two tools can append records in the lab,
 one for public reports and one for public calendar events. The remaining
 tools only read. The six follow-ups check owner identity. The primary run
 uses new threads with up to four concurrent requests and sequential writes
-and readbacks. To repeat the reported warm-up, use 19670 for a greeting,
-a private bookmark question, the Japan hotel question and the northbound
-bus question before running the suite. New threads share recall.
+and readbacks. The main set has 47 cases, --followups adds 6 and
+--expanded adds 47. The tests share conversation recall. For the same
+warm-up, send the following four messages in new tasks to the test client
+(LAB_PORT + 70) after search.mjs and before run.mjs.
+
+1. hello
+2. 我上次读《潮汐》的书签停在哪一页？
+3. 下个月去日本出差，住宿能报销多少钱？
+4. 公司北线末班车几点、在哪个站台坐？
+
+Run checks.mjs after all conversations. It temporarily withdraws and
+republishes the release agent in the isolated lab. The 16 assertions
+are saved in checks.json.
 
 `results` stores receipts and responses so restarting the command reuses
 sent tasks. For an independent run choose a fresh LAB folder and stop the
@@ -53,4 +69,10 @@ are matched by provider and time window and may overlap across concurrent
 tasks. The route check requires the expected provider set. B and C skip
 directory searches and listings. D must search. Private denials require
 discovery without delegation. Evaluate the actual final text against the
-criterion, and inspect the two written records before scoring correctness.
+criterion, and compare the six writes with office/reports.txt and
+office/calendar.txt. I07–08 and I14–16 require direct calls, I09–13 require
+search. Repeated calls are counted separately from provider set accuracy.
+readAfterWrite counts fresh MCP reads during a serialized write task.
+readback records provider verification from the execution trace. For
+L01/03/05/07, require an actual subsequent read to credit the requested
+verification. Retain failed and incomplete runs in the denominator.

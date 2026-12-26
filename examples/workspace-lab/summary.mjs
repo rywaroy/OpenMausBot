@@ -19,8 +19,8 @@ for (const file of readdirSync(folder).filter(f => f.endsWith(".json")).sort()) 
   let route = same && !r.jobs.some(job => job.status === "failed");
   if (r.expected === "private") route &&= noDelegation && lookup.length > 0;
   else if (!expected.length) route &&= noDelegation && direct;
-  else if (/^[BC]/.test(r.code)) route &&= direct;
-  else if (r.code.startsWith("D")) route &&= lookup.length > 0;
+  else if (/^(?:[BC]|I0[78]|I1[456])/.test(r.code)) route &&= direct;
+  else if (/^(?:D|I09|I1[0-3])/.test(r.code)) route &&= lookup.length > 0;
   const last = r.turns.at(-1);
   const reads = [];
   for (const [team, key, name] of [...agents, local]) {
@@ -32,10 +32,20 @@ for (const file of readdirSync(folder).filter(f => f.endsWith(".json")).sort()) 
       if (at >= r.at && at <= last?.at) reads.push({ name, operation, at });
     }
   }
-  rows.push({ ...r, expectedNames: expected, route, visited, reads,
+  reads.sort((a, b) => a.at - b.at);
+  const writes = reads.filter(r => r.operation === "append");
+  const extra = visited.filter(name => !expected.includes(name));
+  const repeated = visited.length - new Set(visited).size;
+  const verified = writes.filter(write => reads.some(read =>
+    read.name === write.name && read.operation === "read" && read.at > write.at));
+  rows.push({ ...r, expectedNames: expected, route, visited, reads, extra, repeated,
+    failedTools: r.events.filter(e => e.ok === false).length, writes: writes.length,
+    readAfterWrite: verified.length, readback: calls.flatMap(c => c.readback ? [c.readback] : []),
     elapsedMs: last ? last.at - r.at : null, searches: lookup.length, response: last?.text ?? "" });
 }
-const main = rows.filter(r => !r.code.startsWith("H"));
+const main = rows.filter(r => /^[A-G]/.test(r.code));
 console.log("Conversations", main.length, "settled", main.filter(r => r.status === "settled").length,
   "route matched", main.filter(r => r.route).length, "route review", main.filter(r => !r.route).map(r => r.code));
+console.log("All conversations", rows.length, "route review", rows.filter(r => !r.route).map(r => r.code),
+  "extra visits", rows.flatMap(r => r.extra).length, "repeat visits", rows.reduce((sum, r) => sum + r.repeated, 0));
 writeFileSync(join(root, "summary.json"), JSON.stringify(rows, null, 2));

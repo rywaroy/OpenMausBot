@@ -1,13 +1,14 @@
+const base = Number(process.env.LAB_PORT ?? 19600);
 export const teams = [
-  ["office", "协作中心", 19640],
-  ["ops", "园区运营部", 19650],
-  ["support", "综合服务部", 19660],
+  ["office", "协作中心", base + 40],
+  ["ops", "园区运营部", base + 50],
+  ["support", "综合服务部", base + 60],
 ];
 export const members = [
-  ["owner", "我", 19610], ["yaya", "丫丫", 19620], ["junjie", "俊杰", 19630],
+  ["owner", "我", base + 10], ["yaya", "丫丫", base + 20], ["junjie", "俊杰", base + 30],
 ];
-export const directory = ["directory", "目录", 19600];
-export const runner = ["runner", "我", 19670];
+export const directory = ["directory", "目录", base];
+export const runner = ["runner", "我", base + 70];
 export const workspaces = [directory, ...members, ...teams, runner];
 export const agents = [
   ["office", "reports", "项目日报", "提交和查询团队公开日报、按项目查今日进展和阻塞项", [

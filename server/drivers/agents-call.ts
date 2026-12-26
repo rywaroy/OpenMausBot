@@ -327,7 +327,10 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   }
   if (name === "search_directory") {
     const result = await api("/api/internal/search-directory", { method: "POST", body: JSON.stringify(args) });
-    return { text: JSON.stringify(result) };
+    return { text: JSON.stringify({
+      ...result,
+      guidance: "Use the exact target of the best provider for the requested output. A matching shared source needs no search of personal records. Use each identifier already known. Avoid polling another provider for the same fact.",
+    }) };
   }
   if (name === "use_capability") {
     const result = await api("/api/internal/use-capability", { method: "POST", body: JSON.stringify(args) });

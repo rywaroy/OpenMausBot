@@ -218,9 +218,19 @@ it("restricts published capabilities and requires two distinct owner approvals",
 }, hostTimeout(60_000));
 
 it("publishes selected MCP operations, resolves saved agents on startup and consults another visible service", async ({ onTestFinished }) => {
+  let record = "remote execution recorded";
   const docs = await startFakeHttpMcp({ tools: [{ name: "lookup", annotations: { readOnlyHint: true },
     inputSchema: { type: "object", properties: { record: { type: "integer" } } } },
-    { name: "snapshot", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {} } }] });
+    { name: "snapshot", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {} } },
+    { name: "update", inputSchema: { type: "object", properties: { value: { type: "string" } } } }],
+    callResult(params) {
+      if ((params as { name: string }).name === "update") {
+        record = "after-refresh sample";
+        return { content: [{ type: "text", text: "accepted" }] };
+      }
+      return { content: [{ type: "text", text: record }] };
+    },
+  });
   onTestFinished(() => docs.close());
   const email = "member@example.test";
   let token = "";
@@ -241,6 +251,8 @@ it("publishes selected MCP operations, resolves saved agents on startup and cons
   writeFileSync(join(dataDir, "routes.json"), JSON.stringify({
     "Name these capabilities": JSON.stringify({ items: [{ index: 0, name: "Read", description: "Read one record" }] }),
     "EDITOR-RESULT": JSON.stringify({ action: "answer", answer: "COMBINED" }),
+    "after-refresh": JSON.stringify({ action: "answer", answer: "saved", excerpts: ["after-refresh", "absent"] }),
+    "WRITE-PROBE": JSON.stringify({ action: "tool", index: 2, args: { value: "sample" } }),
     "remote execution recorded": JSON.stringify({ action: "ask", id: "remote-company-" + helper, question: "EDIT-SUBTASK" }),
     "REVIEW-DONE": JSON.stringify({ action: "answer", answer: "EDITOR-RESULT" }),
     "Review content": JSON.stringify({ action: "ask", id: "remote-company-" + reviewer, question: "REVIEW-SUBTASK" }),
@@ -287,6 +299,16 @@ it("publishes selected MCP operations, resolves saved agents on startup and cons
   expect(docs.calls.at(-1)).toEqual({ name: "snapshot", arguments: {} });
   await admin(helper, "PUT", { ...editing, enabled: false });
   await expect(ask()).rejects.toThrow("404");
+  expect(await link.query(agent, "WRITE-PROBE", AbortSignal.timeout(15000))).toMatchObject({
+    reply: "saved", readback: "matched", excerpts: ["after-refresh"], trace: [{ agent: "Archives", readback: "matched" }],
+  });
+  expect(docs.calls.slice(-3)).toEqual([
+    { name: "snapshot", arguments: {} }, { name: "update", arguments: { value: "sample" } }, { name: "snapshot", arguments: {} },
+  ]);
+  record = "sample";
+  expect(await link.query(agent, "WRITE-PROBE", AbortSignal.timeout(15000))).toMatchObject({
+    readback: "unconfirmed", trace: [{ agent: "Archives", readback: "unconfirmed" }],
+  });
   await admin(primary, "PUT", { ...settings, enabled: false });
   await link.sync();
   expect(link.savedAgents()).toEqual([]);

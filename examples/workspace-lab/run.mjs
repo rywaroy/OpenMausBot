@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { resolve, join } from "node:path";
 import { runControlOmb } from "../../scripts/control-omb.ts";
-import { cases, followups } from "./cases.mjs";
+import { cases, followups, expanded } from "./cases.mjs";
 import { runner } from "./catalog.mjs";
 
 const root = resolve(process.env.LAB);
@@ -42,14 +42,19 @@ async function measure([code, question, expected, criterion]) {
   writeFileSync(dest, JSON.stringify(result, null, 2));
   console.log("done", code, status, turns.at(-1)?.text.slice(0, 72).replaceAll("\n", " "), activity.length);
 }
-for (const group of ["ABC", "D", "E", "F", "G"]) {
-  const queue = cases.filter(([code]) => group.includes(code[0]));
+async function batch(queue, parallel = 4) {
   const worker = async () => {
     while (queue.length) await measure(queue.shift());
   };
-  await Promise.all(Array.from({ length: group === "G" ? 1 : 4 }, worker));
+  await Promise.all(Array.from({ length: parallel }, worker));
 }
-if (process.argv.includes("--followups")) {
-  for (const item of followups) await measure(item);
+for (const group of ["ABC", "D", "E", "F", "G"]) {
+  await batch(cases.filter(([code]) => group.includes(code[0])), group === "G" ? 1 : 4);
+}
+if (process.argv.includes("--followups")) await batch([...followups], 1);
+if (process.argv.includes("--expanded")) {
+  for (const group of ["I", "J", "K", "L"]) {
+    await batch(expanded.filter(([code]) => code.startsWith(group)), group === "L" ? 1 : 4);
+  }
 }
 db.close();
