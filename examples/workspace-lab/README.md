@@ -14,7 +14,9 @@ The source profile must contain a working `dshNewApi` custom ACP instance,
 `dsh-new-api.yml` and `dsh-services.yml`, and DSH must be signed in.
 Each workspace uses an isolated HOME. The launcher copies DSH credentials
 into those local homes while running and removes the copies on process exit.
-Keep the lab folder private. Real model calls incur provider usage.
+The macOS lab launcher uses a separate ACP profile per DSH process.
+It copies the workspace's template inside the fixture so concurrent
+launches can update their own profile files. Keep the lab folder private. Real model calls incur provider usage.
 
 ```sh
 export LAB="$HOME/.openmausbot-lab-regression"
@@ -96,6 +98,32 @@ The first command saves all questions, criteria and source records in
 lab directories and use the same commit, capabilities and warm-up in
 each. Keep the checkout unchanged while running. Agents launch MCP
 processes that load code from disk during a run.
+
+### Ownership, references and unsupported claims
+
+In a fresh fixture, follow the same setup, publication, discovery and
+warm-up steps. Run the 84 read-only cases separately from the 300-case suite.
+
+```sh
+LAB_PARALLEL=3 node examples/workspace-lab/run.mjs --sources
+node examples/workspace-lab/summary.mjs
+node examples/workspace-lab/usage.mjs
+```
+
+The first 40 cases combine 16 earlier questions with 24 new ones (W).
+The next batch contains 12 mixed queries (X) and four earlier questions.
+Group Y contains 12 questions including a long message, reverse lookups
+and requests for several people or records. Group Z covers four missing
+private records and eight comparisons of similar or distinct fields. Four
+controls check greetings, drafts, single and chained lookups. When no
+private record matches, check for unrelated entries in both the delegated
+reply and the final answer. The 60 new questions are in
+[source-checks.mjs](source-checks.mjs). The runner uses at most two
+concurrent tasks in the last two batches. Include steps with
+`scope: true` in the personal agent's total. Check that each requested
+value belongs to the right subject and that missing facts remain unknown.
+
+### Other focused checks
 
 Use `run.mjs --only=A01,T20` and `summary.mjs --reruns` to retry selected
 read-only cases in a separate folder. Use `run.mjs --verify` and
