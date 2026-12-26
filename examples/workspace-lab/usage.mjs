@@ -33,11 +33,12 @@ for (const [workspace] of [runner, ...teams]) {
   const logs = globSync(join(root, workspace, ".dsh/sessions/*/*/session.v4.jsonl.zstd"));
   for (let i = 0; i < logs.length; i += 24) {
     const batch = execFileSync("zstd", ["-dc", ...logs.slice(i, i + 24)], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-    let session, code, provider, seeded;
+    let session, code, provider, seeded, scope;
     for (const line of batch.trim().split("\n")) {
       const event = JSON.parse(line);
       if (event.type === "session") {
         session = event;
+        scope = false;
         seeded = event.isSeeded;
         code = workspace === runner[0] ? threads.get(basename(session.cwd)) : undefined;
         provider = code && personal.has(basename(session.cwd)) ? "personal" : "local";
@@ -46,8 +47,18 @@ for (const [workspace] of [runner, ...teams]) {
       if (session.createdAt < start) continue;
       if (event.type === "session/end-seed") seeded = false;
       if (seeded) continue;
-      if (workspace !== runner[0] && event.type === "agent/inbox/spliced" && event.data.inserted.length) {
+      if (event.type === "agent/inbox/spliced" && event.data.inserted.length) {
         const prompt = event.data.inserted[0].content[0].text;
+        if (workspace === runner[0]) {
+          if (prompt.startsWith("Classify one proposed private lookup.")) {
+            const { request } = JSON.parse(prompt.split("\n").at(-1));
+            const parent = rows.find(r => r.question === request && r.at <= session.createdAt && r.at + r.elapsedMs >= session.createdAt);
+            code = parent?.code;
+            provider = "personal";
+            scope = true;
+          }
+          continue;
+        }
         if (!prompt.startsWith("You are a text-only decision model")) continue;
         provider = "published";
         const agent = prompt.match(/^Agent: (.+?)\. /m)[1];
@@ -56,7 +67,7 @@ for (const [workspace] of [runner, ...teams]) {
       }
       const usage = deepseekStepUsage(event);
       if (!usage || workspace !== runner[0] && provider !== "published") continue;
-      const item = { code, workspace, provider, session: session.id, time: event.time, ...usage };
+      const item = { code, workspace, provider, ...(scope && { scope: true }), session: session.id, time: event.time, ...usage };
       if (provider === "published") {
         const parts = event.data.message.content.filter(part => part.type === "text");
         decisions.get(session.id).output.push(...parts.map(part => part.text));

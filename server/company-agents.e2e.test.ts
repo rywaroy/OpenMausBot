@@ -37,7 +37,10 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   expect(await directory.json()).toEqual({ agents: [{ id: bot.id, name: "Handbook", capabilities: published.capabilities }] });
   expect((await fetch(origin + "/api/bots", { headers })).status).toBe(401);
   expect((await fetch(endpoint)).status).toBe(403);
-  const local = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true }, [], undefined, undefined, (_, dir) => {
+  const local = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true }, [], undefined, undefined, (config, dir) => {
+    const routes = join(dir, "private-scope.json");
+    writeFileSync(routes, JSON.stringify({ "LOOKUP-JOB": "SKIP" }));
+    config.instances.claude.environment = { ...config.instances.claude.environment, FAKE_CLAUDE_TEXT_ROUTES: routes };
     writeFileSync(join(dir, "company-link.json"), JSON.stringify({ origin, cookie }), { mode: 0o600 });
   });
   onTestFinished(() => local.close());
@@ -56,7 +59,7 @@ it("discovers a published service, returns a private lookup to the Personal Agen
     [owner.id]: { script: [{ key: "ask", match: ["LOOKUP-JOB"], steps: [
       steps[0],
       { tool: "search_directory", arguments: { query: "HANDBOOK" }, capture: { cached: "(Same search)" } },
-      { arguments: { bot_ids: [other.id], private_source: "my journal", message: "Look it up" }, expectError: true, capture: { scope: "(Private source)" } },
+      { arguments: { bot_ids: [other.id], message: "Look it up in my private journal" }, expectError: true, capture: { scope: "(Private source)" } },
       { arguments: { bot_ids: [other.id, "remote-company-" + bot.id], message: "Mixed private and shared work" },
         expectError: true, capture: { split: "(Nothing was sent)" } },
       { tool: "search_directory", arguments: { kind: "person", query: "Robin" } },
