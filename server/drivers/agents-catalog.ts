@@ -225,7 +225,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "use_capability",
-    description: "Invoke a colleague's authorized personal capability. Use the exact target including any capability suffix. A single provider may require owner approval. A pending response means no action has been executed yet.",
+    description: "Only for remote-person targets. All remote-workspace targets require coordinate_bots. Invoke a colleague's shared capability with its exact suffix. A single provider may require owner approval. A pending response means no action has been executed yet.",
     inputSchema: { type: "object", required: ["target", "request", "mode"], properties: {
       target: { type: "string", description: "Exact remote-person target from search_directory." },
       request: { type: "string", description: "The minimal information request, preserving dates and constraints. Never send secrets or history." },

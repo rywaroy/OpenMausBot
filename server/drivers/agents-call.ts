@@ -329,7 +329,9 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const result = await api("/api/internal/search-directory", { method: "POST", body: JSON.stringify(args) });
     return { text: JSON.stringify({
       ...result,
-      guidance: "Use the exact target of the best provider for the requested output. A matching shared source needs no search of personal records. Use each identifier already known. Avoid polling another provider for the same fact.",
+      guidance: args.kind === "person" || (Array.isArray(result.entries) && result.entries.some(entry => entry.kind === "person"))
+        ? "A person entry identifies the owner. Only use a matching capability from that exact owner. If necessary search for agents by owner email. Without a relevant target, say you have no access and stop. Never substitute your own notes, past answers or public sources. Do not infer who else has access."
+        : "Use the exact target of the best provider for the requested output. Use coordinate_bots for remote-workspace targets. A matching shared source needs no search of personal records. Use each identifier already known. Avoid polling another provider for the same fact.",
     }) };
   }
   if (name === "use_capability") {
