@@ -66,7 +66,7 @@ export function createPeerExchange(dir: string) {
       const capabilities: string[] = [];
       for (const g of visible(member, owner.email)) {
         const target = g.direct ? base + "." + g.id : g.agent ? base + ".agent-" + g.agent : base;
-        const entry = agents.get(target) ?? { kind: "agent", name: g.agentName ?? g.description, owner, online: online(owner.email), target, capabilities: [] };
+        const entry: DirectoryEntry = agents.get(target) ?? { kind: "agent", name: g.agentName ?? g.description, owner, online: online(owner.email), target, capabilities: [] };
         entry.capabilities.push(g.description);
         agents.set(target, entry);
         if (!g.direct) capabilities.push(g.description);

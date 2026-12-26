@@ -1,7 +1,14 @@
 import { dimension, embed } from "./directory-embedding.ts";
-import type { DirectoryEntry, DirectoryQuery, DirectoryPage } from "../shared/company-directory.ts";
+import { isPublished, type DirectoryEntry, type DirectoryQuery, type DirectoryPage } from "../shared/company-directory.ts";
 
 const normalize = (text: string) => text.normalize("NFKC").toLowerCase();
+
+function includesKind(entry: DirectoryEntry, kind: DirectoryQuery["kind"]) {
+  if (kind === "published") return isPublished(entry);
+  if (kind === "company") return entry.kind === "company" || (isPublished(entry) && entry.owner?.official);
+  if (kind === "capability") return entry.kind !== "person";
+  return kind === "all" || kind === entry.kind;
+}
 
 function lexicalMatches(entries: DirectoryEntry[], input: DirectoryQuery) {
   const { query, kind, owner } = input;
@@ -9,8 +16,7 @@ function lexicalMatches(entries: DirectoryEntry[], input: DirectoryQuery) {
   const matches: { entry: DirectoryEntry; score: number }[] = [];
   for (const row of entries) {
     if (owner && row.owner?.email !== owner) continue;
-    if (kind !== "all" && kind !== "capability" && row.kind !== kind) continue;
-    if (kind === "capability" && row.kind === "person") continue;
+    if (!includesKind(row, kind)) continue;
     const name = normalize(row.name);
     const identity = row.owner ? normalize([row.owner.name, row.owner.email, row.owner.department].join(" ")) : "";
     const groups = kind === "capability" ? row.capabilities.map(c => [c]) : [row.capabilities];
@@ -55,7 +61,7 @@ export async function searchLocal(index: {
   const semantic = index.semantic && input.kind !== "person" && !!input.query && !exact && (input.semantic || !keyword.length);
   const ranked = new Map<string, { entry: DirectoryEntry; score: number }>();
   function add(entry: DirectoryEntry, score: number, similarity?: number) {
-    const saved = entry.kind === "company" && !!entry.target && index.saved.has(entry.target);
+    const saved = isPublished(entry) && !!entry.target && index.saved.has(entry.target);
     const key = JSON.stringify([entry.kind, entry.target ?? entry.owner?.email, input.kind === "capability" && entry.capabilities[0]]);
     const prior = ranked.get(key);
     const match = !input.query ? undefined : similarity === undefined ? "keyword" : prior?.entry.match === "keyword" ? "hybrid" : "semantic";
@@ -75,7 +81,7 @@ export async function searchLocal(index: {
     const terms = normalize(input.query).split(/\s+/).filter(Boolean);
     for (const { entry, vectors } of rows) {
       if (entry.kind === "person" || (input.owner && entry.owner?.email !== input.owner)) continue;
-      if (input.kind !== "all" && input.kind !== "capability" && input.kind !== entry.kind) continue;
+      if (!includesKind(entry, input.kind)) continue;
       for (let i = 0; i < vectors.length; i += dimension) {
         let score = 0;
         for (let j = 0; j < dimension; j++) score += query[j]! * vectors[i + j]!;

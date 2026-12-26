@@ -1,13 +1,13 @@
 import { ArrowLeft, ArrowUpRight, Bot, Building2, ChevronRight, Compass, Search, Star, UserRound, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { DirectoryEntry, DirectoryPage } from "../../shared/company-directory";
+import { isPublished, type CollaborationEvent, type DirectoryEntry, type DirectoryPage } from "../../shared/company-directory";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { t } from "@/lib/i18n";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { api } from "@/state/api";
 
-const tabs = ["all", "favorites", "company", "person", "agent", "capability"] as const;
+const tabs = ["all", "favorites", "company", "person", "agent", "capability", "activity"] as const;
 const icons = { person: UserRound, company: Building2, agent: Bot };
 const pageSize = 20;
 type Props = { botId: string; start: (prompt: string) => void };
@@ -25,23 +25,23 @@ export function CapabilityDirectory({ compact, ...props }: Props & { compact: bo
   </>;
 }
 
-export function Collaborators({ botId, company }: { botId: string; company: boolean }) {
+export function Collaborators({ botId }: { botId: string }) {
   const [open, setOpen] = useState(false);
   return <>
     <button className="ui-button mb-3 w-full" onClick={() => setOpen(true)} aria-haspopup="dialog">
       <Star size={15} />{t("discover.collaborators")}
     </button>
-    {open && <DirectoryDialog botId={botId} company={company} close={() => setOpen(false)} />}
+    {open && <DirectoryDialog botId={botId} close={() => setOpen(false)} />}
   </>;
 }
 
-function DirectoryDialog({ botId, start, company, close }: Partial<Props> & { botId: string; company?: boolean; close: () => void }) {
+function DirectoryDialog({ botId, start, close }: Partial<Props> & { botId: string; close: () => void }) {
   const searchLabel = t(start ? "discover.search" : "discover.collaboratorSearch");
   const title = t(start ? "discover.title" : "discover.collaborators");
   const dialog = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   useModalDialog(dialog, close);
-  const [kind, setKind] = useState<(typeof tabs)[number]>(start ? "all" : "company");
+  const [kind, setKind] = useState<(typeof tabs)[number]>(start ? "all" : "agent");
   const [query, setQuery] = useState("");
   const [owner, setOwner] = useState<DirectoryEntry["owner"]>();
   const [offset, setOffset] = useState(0);
@@ -50,7 +50,8 @@ function DirectoryDialog({ botId, start, company, close }: Partial<Props> & { bo
   const [offline, setOffline] = useState(false);
   const [retry, setRetry] = useState(0);
   const [pinning, setPinning] = useState(false);
-  const path = "/api/bots/" + botId + (company ? "/company-service/collaborators" : "/directory");
+  const activity = kind === "activity";
+  const path = "/api/bots/" + botId + "/directory";
   const pin = async (entry: DirectoryEntry) => {
     setPinning(true);
     try {
@@ -65,11 +66,12 @@ function DirectoryDialog({ botId, start, company, close }: Partial<Props> & { bo
   };
   useEffect(() => { input.current?.focus(); }, [owner]);
   useEffect(() => {
+    if (activity) return;
     const control = new AbortController();
     const { signal } = control;
     setOffline(false);
     setPage(undefined);
-    const params = new URLSearchParams({ kind: owner ? "agent" : kind === "favorites" ? "company" : kind, query, offset: String(offset), limit: String(pageSize) });
+    const params = new URLSearchParams({ kind: owner ? "agent" : kind === "favorites" ? "published" : kind, query, offset: String(offset), limit: String(pageSize) });
     if (kind === "favorites") params.set("saved", "1");
     if (!query && !offset) params.set("refresh", "1");
     if (owner) params.set("owner", owner.email);
@@ -79,7 +81,7 @@ function DirectoryDialog({ botId, start, company, close }: Partial<Props> & { bo
         .catch(() => { if (!signal.aborted) setOffline(true); });
     }, query ? 180 : 0);
     return () => { window.clearTimeout(timer); control.abort(); };
-  }, [path, kind, owner, query, offset, retry]);
+  }, [activity, path, kind, owner, query, offset, retry]);
 
   const choose = (entry: DirectoryEntry) => {
     if (!start) return void pin(entry);
@@ -92,7 +94,7 @@ function DirectoryDialog({ botId, start, company, close }: Partial<Props> & { bo
     }
     close();
     const name = kind === "capability" && !owner ? entry.name + " · " + entry.capabilities[0] : entry.name;
-    start(entry.owner ? t("discover.ask", { name: entry.owner.name, email: entry.owner.email, agent: name }) : t("plans.useService", { name }));
+    start(!isPublished(entry) && entry.owner ? t("discover.ask", { name: entry.owner.name, email: entry.owner.email, agent: name }) : t("plans.useService", { name }));
   };
 
   return createPortal(<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3" data-thread-overlay
@@ -107,16 +109,17 @@ function DirectoryDialog({ botId, start, company, close }: Partial<Props> & { bo
         </div>
         <button aria-label={t("common.close")} onClick={close} className="ui-icon-button"><X size={18} /></button>
       </div>
-      <label className="mx-5 flex shrink-0 items-center gap-2 rounded-xl border border-hairline bg-card px-3 py-2.5 text-ink-secondary focus-within:border-focus">
+      {!activity && <label className="mx-5 flex shrink-0 items-center gap-2 rounded-xl border border-hairline bg-card px-3 py-2.5 text-ink-secondary focus-within:border-focus">
         <Search size={16} />
         <input ref={input} type="search" maxLength={200} value={query} className="min-w-0 grow bg-transparent text-sm text-ink outline-none"
           placeholder={owner ? t("discover.filter") : searchLabel} aria-label={searchLabel}
           onChange={event => { setQuery(event.target.value); setOffset(0); }} />
-      </label>
+      </label>}
       {!owner && <div className="flex shrink-0 flex-wrap gap-1 px-4 pt-3">
-        {tabs.filter(tab => start || tab === "company" || tab === "favorites").map(tab => <button key={tab} aria-pressed={kind === tab} onClick={() => { setKind(tab); setOffset(0); }}
+        {tabs.filter(tab => start || tab === "agent" || tab === "favorites").map(tab => <button key={tab} aria-pressed={kind === tab} onClick={() => { setKind(tab); setOffset(0); }}
           className="rounded-lg px-2.5 py-1.5 text-[13px] text-ink-secondary hover:bg-control aria-pressed:bg-control aria-pressed:font-medium aria-pressed:text-ink">{t(`discover.${tab}`)}</button>)}
       </div>}
+      {activity ? <Activity /> : <>
       <div className="mt-3 min-h-0 grow overflow-y-auto border-t border-hairline px-3 py-2" aria-busy={!page && !offline}>
         {offline ? <div className="flex flex-col items-center gap-3 p-8 text-sm text-ink-secondary" role="alert">
           {t("plans.offline")}<button className="ui-button" onClick={() => setRetry(n => n + 1)}>{t("sidebar.people.retry")}</button>
@@ -125,7 +128,7 @@ function DirectoryDialog({ botId, start, company, close }: Partial<Props> & { bo
         </p> : page.entries.map((entry, index) => {
           const Icon = icons[entry.kind];
           const person = entry.kind === "person";
-          const label = entry.owner ? (person ? [entry.owner.department, entry.owner.email].filter(Boolean).join(" · ") : entry.owner.name) : t("discover.company");
+          const label = entry.owner ? (person ? [entry.owner.department, entry.owner.email].filter(Boolean).join(" · ") : [entry.owner.name, entry.owner.official && t("discover.company")].filter(Boolean).join(" · ")) : t("discover.agent");
           const pinLabel = t(start ? entry.saved ? "discover.unpin" : "discover.pin" : entry.saved ? "discover.unlink" : "discover.link", { name: entry.name });
           return <div key={index} className="flex items-center gap-1">
             <button onClick={() => choose(entry)} disabled={start ? !person && entry.online === false : pinning}
@@ -142,7 +145,7 @@ function DirectoryDialog({ botId, start, company, close }: Partial<Props> & { bo
               </span>
               {person ? <ChevronRight className="shrink-0 text-ink-tertiary" size={16} /> : start && <ArrowUpRight className="shrink-0 text-ink-tertiary group-hover:text-ink" size={16} />}
             </button>
-            {entry.kind === "company" && <button title={pinLabel} aria-label={pinLabel} aria-pressed={entry.saved} disabled={pinning}
+            {isPublished(entry) && <button title={pinLabel} aria-label={pinLabel} aria-pressed={entry.saved} disabled={pinning}
               className="ui-icon-button me-1 shrink-0 text-ink-secondary aria-pressed:text-ink" onClick={() => void pin(entry)}>
               <Star size={17} fill={entry.saved ? "currentColor" : "none"} />
             </button>}
@@ -157,6 +160,34 @@ function DirectoryDialog({ botId, start, company, close }: Partial<Props> & { bo
           <button disabled={offset + pageSize >= page.total} className="ui-button ui-button-sm" onClick={() => setOffset(offset + pageSize)}>{t("discover.next")}</button>
         </div>}
       </div>
+      </>}
     </div>
   </div>, document.body);
+}
+
+function Activity() {
+  const [items, setItems] = useState<{ id: number; time: number; trace: CollaborationEvent[] }[]>();
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    const control = new AbortController();
+    void api<NonNullable<typeof items>>("/api/directory/activity", { signal: control.signal }).then(setItems)
+      .catch(() => { if (!control.signal.aborted) setError(true); });
+    return () => control.abort();
+  }, []);
+  return <div className="mt-3 min-h-0 grow overflow-y-auto border-t border-hairline px-5 text-sm">
+    {!items?.length && <p role="status" className="py-8 text-center text-ink-secondary">
+      {t(error ? "plans.offline" : items ? "discover.noActivity" : "discover.loading")}
+    </p>}
+    {items?.map(item => <section key={item.id} className="space-y-2 border-b border-hairline py-4">
+      <time className="text-xs text-ink-secondary">{new Date(item.time).toLocaleString()}</time>
+      {item.trace.map((event, i) => <div key={i} style={{ marginInlineStart: (event.depth - 1) * 18 }}>
+        {event.event === "execute" ? <div className="flex flex-wrap items-center gap-2 break-words">
+          <Bot size={16} /><span className="font-medium">{event.agent}</span>
+          <span className="text-xs text-ink-secondary">{event.workspace}</span>
+        </div> : <p className="ps-6 text-[13px] text-ink-secondary">
+          {t(event.event === "semantic" ? "discover.semantic" : "discover.lookup")} · {event.matches?.join(" · ") || t("discover.empty")}
+        </p>}
+      </div>)}
+    </section>)}
+  </div>;
 }

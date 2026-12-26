@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const directoryQuery = z.object({
   query: z.string().trim().max(200).default(""),
-  kind: z.enum(["all", "company", "person", "agent", "capability"]).default("all"),
+  kind: z.enum(["all", "published", "company", "person", "agent", "capability"]).default("all"),
   owner: z.string().email().optional(),
   semantic: z.boolean().optional(),
   savedOnly: z.boolean().optional(),
@@ -10,7 +10,7 @@ export const directoryQuery = z.object({
   limit: z.coerce.number().int().min(1).max(40).default(20),
 });
 
-const member = z.object({ name: z.string(), email: z.string(), department: z.string().optional() });
+export const member = z.object({ official: z.boolean().optional(), name: z.string(), email: z.string(), department: z.string().optional() });
 export const directoryEntry = z.object({
   kind: z.enum(["company", "person", "agent"]),
   name: z.string(),
@@ -27,11 +27,17 @@ export type DirectoryEntry = z.infer<typeof directoryEntry>;
 export type DirectoryPage = z.infer<typeof directoryPage>;
 export type DirectoryQuery = z.infer<typeof directoryQuery>;
 
-const companyEvent = z.object({
+export const publishedTarget = (id: string) => "remote-workspace-" + id;
+export const canonicalTarget = (id: string) => id.replace(/^remote-company-/, "remote-workspace-");
+export const isPublished = (entry: DirectoryEntry) => !!entry.target && canonicalTarget(entry.target).startsWith("remote-workspace-");
+
+const collaborationEvent = z.object({
+  workspace: z.string().optional(),
+  target: z.string().optional(),
   agent: z.string(),
   depth: z.number().int().positive(),
   event: z.enum(["execute", "semantic", "keyword"]),
   matches: z.array(z.string()).optional(),
 });
-export type CompanyEvent = z.infer<typeof companyEvent>;
-export const companyResult = z.object({ reply: z.string().min(1), trace: z.array(companyEvent).optional() });
+export type CollaborationEvent = z.infer<typeof collaborationEvent>;
+export const agentResult = z.object({ reply: z.string().min(1), trace: z.array(collaborationEvent).optional() });

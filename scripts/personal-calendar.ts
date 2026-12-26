@@ -3,14 +3,14 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { loadCompanyLink } from "../server/company-link.ts";
+import { loadWorkspaceLink } from "../server/workspace-link.ts";
 import { writeFileAtomic } from "../server/atomic.ts";
 import { overlaps, type CalendarEntry } from "../shared/personal-plans.ts";
 
 const [, , dir, owner] = process.argv;
 if (!dir || !owner) throw new Error("Supply the personal data directory and the calendar owner's bot id.");
 const calendar = join(dir, "calendar-" + owner + ".json");
-const people = loadCompanyLink(dir)?.people;
+const people = loadWorkspaceLink(dir)?.people;
 const server = new McpServer({ name: "personal-calendar", version: "1.0.0" });
 const local = (): CalendarEntry[] => existsSync(calendar) ? JSON.parse(readFileSync(calendar, "utf8")) : [];
 const busyIntervals = async () => [...local(), ...((await people?.())?.items.flatMap(p => p.booked ?? []) ?? [])];

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, BookOpen, ChevronRight, Plug, RefreshCw } from "lucide-react";
-import type { CompanyService as Service, CompanySource, CapabilitySource, Publication, SharingCatalog, ToolRef } from "../../../shared/capability-sharing";
+import type { AgentPublicationSettings as Service, PublicationSource, CapabilitySource, Publication, SharingCatalog, ToolRef } from "../../../shared/capability-sharing";
 import { useStoreSelector } from "@/state/store-select";
 import { Collaborators } from "../CapabilityDirectory";
 import { api } from "@/state/api";
@@ -11,15 +11,20 @@ const label = "block space-y-1.5 text-[13px] font-medium text-ink";
 const same = (a: ToolRef, b: ToolRef) => a.server === b.server && a.tool === b.tool;
 
 export function CapabilitySharing({ botId }: { botId: string }) {
-  const personal = useStoreSelector(s => s.config?.companyDirectory);
+  const [restricted, setRestricted] = useState(false);
   const sharing = useStoreSelector(s => s.config?.capabilitySharing);
   return <>
-    <Collaborators botId={botId} company={!personal} />
-    {personal ? sharing && <PersonalSharing botId={botId} /> : <CompanyService botId={botId} />}
+    <Collaborators botId={botId} />
+    {sharing && <div className="mb-3 flex gap-1 border-b border-hairline pb-2">
+      {[false, true].map(value => <button key={String(value)} type="button" aria-pressed={restricted === value}
+        className="rounded-lg px-3 py-1.5 text-[13px] text-ink-secondary hover:bg-control aria-pressed:bg-control aria-pressed:text-ink"
+        onClick={() => setRestricted(value)}>{t(value ? "caps.restricted" : "caps.publication")}</button>)}
+    </div>}
+    {restricted ? <RestrictedSharing botId={botId} /> : <AgentPublication botId={botId} />}
   </>;
 }
 
-function PersonalSharing({ botId }: { botId: string }) {
+function RestrictedSharing({ botId }: { botId: string }) {
   const path = "/api/bots/" + botId + "/sharing";
   const [data, setData] = useState<SharingCatalog>();
   const [draft, setDraft] = useState<Publication>();
@@ -92,7 +97,7 @@ function PersonalSharing({ botId }: { botId: string }) {
       const needsApproval = s.suggested.some(ref => data.tools.some(tool => same(ref, tool) && !tool.readOnly));
       return <button key={s.id} type="button" disabled={saving || (!published && analyzing)} onClick={() => {
         setNotice(""); setError("");
-        setDraft(published ?? { id: s.id, name: s.name, description: s.description, tools: s.suggested, approval: needsApproval, readers: [], departments: [], audience: "company", direct: false });
+        setDraft(published ?? { id: s.id, name: s.name, description: s.description, tools: s.suggested, approval: needsApproval, readers: [], departments: [], audience: "people", direct: false });
       }} className="flex w-full items-center gap-3 rounded-xl border border-hairline bg-card p-3 text-start hover:bg-control">
         <Icon size={17} className="shrink-0 text-ink-secondary" />
         <span className="min-w-0 grow space-y-1">
@@ -110,12 +115,22 @@ function PersonalSharing({ botId }: { botId: string }) {
   const selected = data.tools.filter(tool => draft.tools.some(ref => same(ref, tool)));
   const write = selected.some(tool => !tool.readOnly);
   const invalid = !draft.name.trim() || !draft.description.trim() || (write && selected.length > 1) ||
-    selected.length !== draft.tools.length;
+    selected.length !== draft.tools.length || (draft.audience === "people" && !draft.readers.length);
   return <fieldset disabled={saving} data-setting-saving={saving ? "" : undefined} className="min-w-0 space-y-2.5 text-sm">
     <button type="button" className="flex items-center gap-2 text-ink-secondary hover:text-ink" onClick={() => { setDraft(undefined); setError(""); }}><ArrowLeft size={15} />{t("caps.back")}</button>
     {data.stale.includes(draft.id) && <p className="text-ink-secondary">{t("caps.changed")}</p>}
     <label className={label}><span>{t("caps.name")}</span><input className={field} value={draft.name} maxLength={80} onChange={e => patch({ name: e.target.value })} /></label>
     <label className={label}><span>{t("caps.description")}</span><textarea className={field} rows={2} value={draft.description} maxLength={500} onChange={e => patch({ description: e.target.value })} /></label>
+    {draft.audience === "people" && <div className="space-y-2">
+      <p className="text-[13px] font-medium">{t("caps.restricted")}</p>
+      {!data.people.length && <p className="text-ink-secondary">{t("discover.empty")}</p>}
+      {data.people.map(person => <label key={person.id} className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={draft.readers.includes(person.id)} onChange={e => patch({
+          readers: e.target.checked ? [...draft.readers, person.id] : draft.readers.filter(id => id !== person.id),
+        })} />
+        <span className="break-all">{person.name} · {person.id}</span>
+      </label>)}
+    </div>}
     {draft.audience === "company" && <p className="text-[13px] text-ink-secondary">{t("discover.public")}</p>}
     <div className="space-y-2 rounded-xl bg-card p-3">
       <h4 className="font-medium">{t("caps.permissions")}</h4>
@@ -147,9 +162,9 @@ function PersonalSharing({ botId }: { botId: string }) {
   </fieldset>;
 }
 
-function CompanyService({ botId }: { botId: string }) {
-  const path = "/api/bots/" + botId + "/company-service";
-  const [sources, setSources] = useState<CompanySource[]>([]);
+function AgentPublication({ botId }: { botId: string }) {
+  const path = "/api/bots/" + botId + "/publication";
+  const [sources, setSources] = useState<PublicationSource[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [unavailable, setUnavailable] = useState<string[]>([]);
   const [analyzing, setAnalyzing] = useState(true);
@@ -169,7 +184,7 @@ function CompanyService({ botId }: { botId: string }) {
       const data = await api<Service>(path, { signal });
       setService(data);
       setDescription(data.capabilities.join("\n"));
-      const scan = await api<{ sources: CompanySource[]; unavailable: string[] }>(path + (revision ? "?refresh" : ""), {
+      const scan = await api<{ sources: PublicationSource[]; unavailable: string[] }>(path + (revision ? "?refresh" : ""), {
         method: "POST", body: "{}", signal,
       });
       setSources(scan.sources);
@@ -183,7 +198,7 @@ function CompanyService({ botId }: { botId: string }) {
   if (!service) return <p role="status">{error || t("discover.loading")}</p>;
   const capabilities = description.split("\n").map(line => line.trim()).filter(Boolean);
   const stale = service.bindings.some(b => !sources.some(s => b.id === s.id && b.revision === s.revision));
-  const toggle = (source: CompanySource, checked: boolean) => {
+  const toggle = (source: PublicationSource, checked: boolean) => {
     const ids = new Set(selected);
     if (checked) {
       ids.add(source.id);

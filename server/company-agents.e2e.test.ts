@@ -1,4 +1,5 @@
-import { connectCompany } from "./company-link.ts";
+import { directoryQuery } from "../shared/company-directory.ts";
+import { connectWorkspace } from "./workspace-link.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -262,7 +263,7 @@ it("publishes selected MCP operations, resolves saved agents on startup and cons
     body: JSON.stringify({ target: "remote-company-" + helper, saved: true }) })).status).toBe(200);
   expect(await (await fetch(collaborators + "?saved=1")).json()).toMatchObject({ total: 1, entries: [{ name: "Editor" }] });
   const cookie = sessionCookieName(Number(new URL(origin).port), loadEnvironmentId(dataDir)) + "=" + token;
-  const connect = () => connectCompany({ origin, cookie }, dataDir);
+  const connect = () => connectWorkspace({ origin, cookie }, dataDir);
   await connect().pin("remote-company-" + primary, true);
   const link = connect();
   expect(link.savedAgents()).toMatchObject([{ name: "Archives", description: "Read records" }]);
@@ -285,3 +286,64 @@ it("publishes selected MCP operations, resolves saved agents on startup and cons
   expect(link.savedAgents()).toEqual([]);
   expect(link.get(agent.id)).toBeUndefined();
 }, hostTimeout(60_000));
+
+it("routes published agents across workspaces with a directory that hosts no agents", async ({ onTestFinished }) => {
+  const members = ["Caller", "Studio", "Ada", "Lee"].map(name => ({
+    email: name.toLowerCase() + "@example.test", name, official: name === "Studio",
+  }));
+  const tokens: string[] = [];
+  const directory = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, (cfg, dir) => {
+    cfg.signIn = { members: members.map(m => m.email) };
+    writeFileSync(join(dir, "company-people.json"), JSON.stringify(members));
+    const sessions = new SessionRegistry({ file: join(dir, "sessions.json"), emailScopes: () => ["client"] });
+    for (const { email, name } of members) tokens.push(sessions.issue({ companyLink: "people", email, label: name, scopes: ["client"] }).token);
+    sessions.close();
+  });
+  onTestFinished(() => directory.close());
+  const { url: origin, dataDir } = directory.info;
+  const cookie = sessionCookieName(Number(new URL(origin).port), loadEnvironmentId(dataDir));
+  const credentials = tokens.map(token => ({ cookie: cookie + "=" + token, origin, people: true }));
+  const caller = connectWorkspace(credentials[0]);
+  const workspaces = await Promise.all(["Source", "Lookup", "Verifier"].map(async (name, i) => {
+    const server = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, (cfg, dir) => {
+      writeFileSync(join(dir, "company-link.json"), JSON.stringify(credentials[i + 1]));
+      cfg.instances.claude.environment = { FAKE_CLAUDE_TEXT_ROUTES: join(dir, "answers.json") };
+    });
+    onTestFinished(() => server.close());
+    const { url, dataDir } = server.info;
+    const { bot } = await runControlOmb(["new-bot", "--name", name, "--url", url]) as { bot: { id: string } };
+    const put = async (path: string, body: object) => {
+      const res = await fetch(url + "/api/bots/" + bot.id + path, {
+        method: "PUT", headers: { origin: url, "content-type": "application/json" }, body: JSON.stringify(body),
+      });
+      expect(res.status, await res.text()).toBe(200);
+    };
+    const publish = (enabled: boolean) => put("/publication", { capabilities: [name + " records"], bindings: [], enabled });
+    await publish(true);
+    return { dataDir, put, publish };
+  }));
+  const entries = async () => (await caller.search(directoryQuery.parse({ kind: "published" }), true)).entries;
+  await expect.poll(async () => (await entries()).length, { timeout: hostTimeout(10000) }).toBe(3);
+  const rows = await entries();
+  const target = (name: string) => rows.find(e => e.name === name)!.target!;
+  expect((await caller.search(directoryQuery.parse({ kind: "company" }))).entries.map(e => e.name)).toEqual(["Source"]);
+  await workspaces[0]!.put("/directory", { target: target("Lookup"), saved: true });
+  const routes = [
+    { "LOOKUP-OK": { action: "answer", answer: "SOURCE-OK" }, "Lookup records": { action: "ask", id: target("Lookup"), question: "CHECK" } },
+    { "VERIFIED": { action: "answer", answer: "LOOKUP-OK" }, "Verifier records": { action: "ask", id: target("Verifier"), question: "VERIFY" }, "CHECK": { action: "find", query: "Verifier" } },
+    { "VERIFY": { action: "answer", answer: "VERIFIED" } },
+  ];
+  for (const [i, route] of routes.entries()) writeFileSync(join(workspaces[i]!.dataDir, "answers.json"),
+    JSON.stringify(Object.fromEntries(Object.entries(route).map(([key, value]) => [key, JSON.stringify(value)]))));
+  const ask = () => caller.query(caller.get(target("Source").slice(7))!, "REQUEST", AbortSignal.timeout(30000), "shared");
+  expect(await ask()).toMatchObject({ reply: "SOURCE-OK", trace: [
+    { workspace: "Studio", agent: "Source", depth: 1, event: "execute" },
+    { workspace: "Ada", agent: "Lookup", depth: 2, event: "execute" },
+    { workspace: "Ada", matches: ["Verifier"] },
+    { workspace: "Lee", agent: "Verifier", depth: 3, event: "execute" },
+  ] });
+  expect((await ask()).reply).toContain("already delegated");
+  await workspaces[2]!.publish(false);
+  await expect.poll(async () => (await entries()).length, { timeout: hostTimeout(10000) }).toBe(2);
+  expect(caller.get(target("Verifier").slice(7))).toBeUndefined();
+}, hostTimeout(90000));

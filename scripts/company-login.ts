@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { writeFileAtomic } from "../server/atomic.ts";
-import { companyOrigin, connectCompany } from "../server/company-link.ts";
+import { companyOrigin, connectWorkspace } from "../server/workspace-link.ts";
 import { defaultDataDir } from "../server/data-dir.ts";
 
 const [, , server, email, mode] = process.argv;
@@ -24,7 +24,7 @@ input.close();
 const result = await signIn("verify", { email, code: code.trim(), companyLink: true, people, label: "Personal Agent" });
 if ((await result.json() as { companyLink?: boolean }).companyLink !== true) throw new Error("Server does not support company links.");
 const config = { origin, ...(people && { people }), cookie: result.headers.getSetCookie()[0]?.split(";")[0] };
-const link = connectCompany(config);
+const link = connectWorkspace(config);
 if (link.exchange) await link.exchange();
 const agents = await link.list();
 const dataDir = defaultDataDir();

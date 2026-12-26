@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { directoryEntry, type DirectoryEntry, type DirectoryQuery } from "../shared/company-directory.ts";
+import { canonicalTarget, directoryEntry, type CollaborationEvent, type DirectoryEntry, type DirectoryQuery } from "../shared/company-directory.ts";
 import { searchLocal } from "./company-directory.ts";
 import { dimension, embed, embeddingVersion } from "./directory-embedding.ts";
 
@@ -14,10 +14,11 @@ const packedRow = z.object({
 const manifest = z.object({ version: z.string(), model: z.string(), keys: z.array(z.string()).optional() });
 export const batchQuery = z.object({ keys: z.array(z.string().length(64)).max(256) });
 
-export const collaboratorChange = z.object({ target: z.string().startsWith("remote-company-"), saved: z.boolean() });
+export const collaboratorChange = z.object({ target: z.string().transform(canonicalTarget).pipe(z.string().startsWith("remote-workspace-")), saved: z.boolean() });
 
 function collaborators(db: DatabaseSync) {
   db.exec("CREATE TABLE IF NOT EXISTS collaborators (owner TEXT, target TEXT, PRIMARY KEY(owner, target))");
+  db.exec("UPDATE OR REPLACE collaborators SET target=replace(target,'remote-company-','remote-workspace-') WHERE target LIKE 'remote-company-%'");
   const list = db.prepare("SELECT target FROM collaborators WHERE owner=?");
   return {
     savedFor(owner: string) {
@@ -30,10 +31,9 @@ function collaborators(db: DatabaseSync) {
   };
 }
 
-export function companyIndex(dir: string) {
+export function directoryIndex(dir: string) {
   const db = new DatabaseSync(join(dir, "company-vectors.sqlite"));
   db.exec("CREATE TABLE IF NOT EXISTS vectors (key TEXT PRIMARY KEY, data TEXT NOT NULL)");
-  const contacts = collaborators(db);
   const pending = new Map<string, Promise<string>>();
   async function vector(text: string) {
     const key = hash([embeddingVersion, text]);
@@ -69,7 +69,7 @@ export function companyIndex(dir: string) {
   }
 
   const encoded = new Map<string, Float32Array>();
-  async function search(entries: DirectoryEntry[], owner: string, input: DirectoryQuery) {
+  async function search(entries: DirectoryEntry[], input: DirectoryQuery, saved: Set<string>) {
     const rows = new Map<string, { entry: DirectoryEntry; vectors: Float32Array }>();
     const semantic = embeddingVersion !== "lexical";
     for (const entry of entries) {
@@ -85,16 +85,18 @@ export function companyIndex(dir: string) {
       }
       rows.set(entry.target!, { entry, vectors: vectors ?? new Float32Array() });
     }
-    return searchLocal({ rows, semantic, saved: contacts.savedFor(owner) }, input);
+    return searchLocal({ rows, semantic, saved }, input);
   }
-  return { sync, search, ...contacts };
+  return { sync, search };
 }
 
 export function localIndex(dir: string | undefined, link: { origin: string; cookie: string }, fetchIndex: (version: string, keys?: string[]) => Promise<unknown>) {
-  const db = new DatabaseSync(dir ? join(dir, "directory-" + hash([link.origin, link.cookie]).slice(0, 20) + ".sqlite") : ":memory:");
+  const db = new DatabaseSync(dir ? join(dir, link.origin === "local" ? "company-vectors.sqlite" : "directory-" + hash([link.origin, link.cookie]).slice(0, 20) + ".sqlite") : ":memory:");
   db.exec(`
     CREATE TABLE IF NOT EXISTS entries (key TEXT PRIMARY KEY, metadata TEXT NOT NULL, vectors BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY, task TEXT, time INTEGER, events TEXT);
     CREATE TABLE IF NOT EXISTS saved (target TEXT PRIMARY KEY);
+    UPDATE OR REPLACE saved SET target=replace(target,'remote-company-','remote-workspace-') WHERE target LIKE 'remote-company-%';
   `);
   const contacts = collaborators(db);
   const saved = new Set(db.prepare("SELECT target FROM saved").all().map(row => row.target as string));
@@ -141,6 +143,15 @@ export function localIndex(dir: string | undefined, link: { origin: string; cook
     get ready() { return !!version; },
     get semantic() { return model !== "lexical" && model === embeddingVersion; },
     rows, saved,
+    record(trace: CollaborationEvent[], taskId?: string) {
+      db.prepare("INSERT INTO activity(task,time,events) VALUES (?,?,?)").run(taskId ?? null, Date.now(), JSON.stringify(trace));
+      db.exec("DELETE FROM activity WHERE id <= (SELECT MAX(id)-100 FROM activity)");
+    },
+    history() {
+      return db.prepare("SELECT * FROM activity ORDER BY id DESC LIMIT 100").all().map(r => ({
+        id: r.id, task: r.task, time: r.time, trace: JSON.parse(r.events as string) as CollaborationEvent[],
+      }));
+    },
     savedFor: (owner: string) => owner ? contacts.savedFor(owner) : saved,
     pin(target: string, value: boolean, owner = "") {
       if (owner) return contacts.change(owner, target, value);

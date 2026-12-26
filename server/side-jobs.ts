@@ -43,7 +43,7 @@ export function helperSelection(cfg: HelperConfig, env: Record<string, string | 
 /** "side-question": a /btw question beside a chat, on that chat's own engine and never added to it: the one-off text call,
  * or on an engine without one (Codex, ACP engines) its background call, which runs with no MCP servers in an empty folder. */
 /** "suggested-reply": the composer's next-line suggestion, only ever on the bot's own engine's smallest model. */
-export type SideJob = "company" | "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "skill-burger" | "suggested-reply" | "thread-title" | "side-question" | "quick-actions";
+export type SideJob = "agent-task" | "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "skill-burger" | "suggested-reply" | "thread-title" | "side-question" | "quick-actions";
 
 export type SideJobInstance = Pick<ProviderInstance, "instanceId" | "driverKind" | "enabled" | "generateText" | "generateMemoryText" | "models" | "quickModelsUsable" | "openRouter"> & {
   adapter: { capabilities: Pick<ProviderAdapter["capabilities"], "agentsMcp"> };
@@ -110,7 +110,7 @@ type TextCall = (prompt: string, options?: TextGenerationOptions) => Promise<str
 
 /** Jobs someone is waiting on, and the representative, which must never get tools, run only on a one-off text call:
  * generateMemoryText starts a whole agent process. */
-const ONE_OFF_ONLY: ReadonlySet<SideJob> = new Set(["company", "compaction", "setup-suggestions", "quick-actions", "representative", "status-reply", "skill-burger", "thread-title"]);
+const ONE_OFF_ONLY: ReadonlySet<SideJob> = new Set(["agent-task", "compaction", "setup-suggestions", "quick-actions", "representative", "status-reply", "skill-burger", "thread-title"]);
 
 function ownCall(job: SideJob, instance: SideJobInstance): TextCall | undefined {
   const call = ONE_OFF_ONLY.has(job) ? instance.generateText : instance.generateText ?? instance.generateMemoryText;
@@ -178,7 +178,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
   const booked = (job: SideJob, bot: SideJobBot, instance: SideJobInstance, call: TextCall, trigger: UsageTrigger, fixed: () => TextGenerationOptions): SideJobText["generateText"] =>
     async (prompt, options) => {
       const { checkModel, ...generation } = fixed();
-      const budgetBot = job === "thread-title" || job === "company" ? bot.id : undefined;
+      const budgetBot = job === "thread-title" || job === "agent-task" ? bot.id : undefined;
       if (!checkModel) deps.assertWithinBudget(budgetBot);
       const threadId = job === "thread-title" ? bot.threadId : `${job}-${randomUUID()}`;
       return call(prompt, {
@@ -316,7 +316,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     const own = at.instance ?? deps.instance(selection.instanceId);
     if (!own || deps.refusal(own)) return null;
     const selectedModel = selection.instanceId === own.instanceId ? selection.model : undefined;
-    if (job === "thread-title" || job === "company") {
+    if (job === "thread-title" || job === "agent-task") {
       if (!own.enabled || (deps.modelAllowed && (!selectedModel || !deps.modelAllowed({ instanceId: own.instanceId, model: selectedModel })))) return null;
       if (job === "thread-title" && at.titleModel && !at.ownOnly) {
         const { instanceId, model } = at.titleModel;
@@ -333,10 +333,10 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     if (selectedMemory && (!own.openRouter || !own.enabled || !own.generateText)) return null;
     // The review's changes are written with the bot's own skill tools, whoever read the conversation.
     if (job === "skill-review" && own.adapter.capabilities.agentsMcp !== true) return null;
-    const call = job === "company" && at.textOnlyAcp && (own.driverKind === "customAcp" || own.driverKind === "deepseekAgent")
+    const call = job === "agent-task" && at.textOnlyAcp && (own.driverKind === "customAcp" || own.driverKind === "deepseekAgent")
       ? own.generateMemoryText?.bind(own)
       : ownCall(job, own);
-    if (job === "company") {
+    if (job === "agent-task") {
       if (!call) return null;
       return { via: "engine", generateText: booked(job, bot, own, call, { kind: "bot", botId: bot.id, email: at.email }, () => ({ model: selectedModel })) };
     }

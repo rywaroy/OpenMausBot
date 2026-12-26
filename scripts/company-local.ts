@@ -1,12 +1,17 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
 import { fileURLToPath } from "node:url";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const base = process.env.OMB_COMPANY_DIR ?? join(homedir(), ".openmausbot-company");
+const manifest = join(base, "workspaces.json");
+const profile = z.object({ dir: z.string().regex(/^[\w-]+$/), port: z.number().int().min(1024).max(65534) });
+const extra = existsSync(manifest) ? profile.array().parse(JSON.parse(readFileSync(manifest, "utf8"))) : [];
 const profiles = [
+  ...extra.map(({ dir, port }) => ({ dir: join(base, dir), port })),
   { dir: join(base, "company"), port: 8899 },
   { dir: join(base, "ming"), port: 8999 },
   { dir: process.env.OMB_DATA_DIR ?? join(homedir(), ".openmausbot-dev"), port: 8799 },

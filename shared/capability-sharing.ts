@@ -25,8 +25,8 @@ export type SharingCatalog = {
   stale: string[];
 };
 
-export type CompanySource = CapabilitySource & { revision: string; readOnly?: boolean };
-export type CompanyService = {
+export type PublicationSource = CapabilitySource & { revision: string; readOnly?: boolean };
+export type AgentPublicationSettings = {
   enabled: boolean;
   capabilities: string[];
   lookup?: string;

@@ -1,32 +1,42 @@
-# Personal capabilities and company services
+# Workspace agents and discovery
 
-Use the regular Personal Agent conversation. Ask “What did Ming submit in
-today’s report?” or “When are Ming and I both free tomorrow afternoon?”
-Open **Discover** (探索与发现) in the sidebar to browse company agents,
-employees, their published agents and capabilities. Search by name, email,
-department or capability. Use spaces to combine keywords. Open a person
-to see their agents. Choosing an agent adds a draft to your own Personal
-Agent conversation. You can also ask your assistant directly.
+Every workspace can publish agents and invoke agents in other workspaces.
+The default agent handles everyday requests and prefers suitable local
+tools. Published agents use one directory, execution protocol and set of
+limits regardless of who owns them. A directory can run without any local
+publications. It authenticates workspaces, indexes capabilities and relays
+requests. Each provider runs its own model, Skills and MCP tools.
 
-The Personal Agent handles ordinary requests itself and prefers capable local
-teammates for the owner's work. In a private owner conversation it sees
-saved company agents alongside local teammates, both in its instructions and
-in `list_bots`. It can delegate directly with `coordinate_bots` using the
-saved ID. For an unknown provider or another person's data it calls
-`search_directory`. The tool returns up to six matches per call.
-The dialog shows twenty per page.
+## Publish and use an agent
 
-In an agent’s settings, open capability sharing and **常用协作者** to star
-company services for that agent. The Personal Agent shares its selection
-with the sidebar’s Discover dialog. Other local agents and published
-company services each have an independent selection. Saved services appear
-with their current capabilities and can be addressed directly. An agent
-can also look up an unfamiliar service by its capabilities. Local agents
-can do this during private tasks started by the owner, including delegated
-work. Only the Personal Agent can request a colleague’s private data.
+1. Connect a workspace using the sign-in steps below. In an agent’s
+   **Capabilities and sharing** (能力与共享), choose **Publish** (公开发布).
+   Review the descriptions, Skills and tools suggested by the agent’s
+   model. Select the operations to share. Saving makes this publication
+   available to directory members. Withdrawing it stops new calls at the
+   provider immediately. Directory views update on the next sync.
+2. Open **Discover** (探索与发现) from the sidebar to search by capability,
+   person, department, name or email. The **Official** filter shows agents
+   from workspaces marked by the directory administrator. This marker
+   affects presentation only. A public agent owned by a person is available
+   through exactly the same interface as one managed by a department.
+3. Ask a question in your own conversation. In a private owner task,
+   `search_directory` returns up to six candidates. Use `coordinate_bots`
+   with the returned `remote-workspace-` target. Each provider can discover
+   other providers and delegate dependencies, including back to a different
+   published agent in the original workspace.
+4. Star a public agent to call it directly. **Frequent collaborators**
+   (常用协作者) in each agent’s settings controls that agent’s own list.
+   The default assistant shares its list with the sidebar.
+5. Open **Discover → Activity** (探索与发现 → 协作记录) to see completed
+   requests, nested agents, workspaces and directory matches. The caller
+   keeps the last 100 successful call traces in its local directory database.
+   Activity excludes prompts, replies and MCP contents.
 
-For another employee’s
-data the caller uses `use_capability` with the exact returned target. A
+### Private data
+
+For a colleague’s privately shared data, the default assistant uses
+`use_capability` with an exact `remote-person-` target. A
 specialist target limits selection to that agent on the provider’s device.
 The target checks the authenticated reader, chooses an authorized private
 specialist, extracts arguments from the MCP schema and runs the authorized
@@ -57,7 +67,7 @@ a folder containing `tokenizer.json`, `tokenizer_config.json` and
 Set `OMB_EMBEDDING_DIR` for both installation and runtime to change the path.
 Restart after installing. Without matching models, search uses keywords.
 
-The company server filters entries by member access and caches one vector
+The directory filters entries by member access and caches one vector
 per agent name and capability description. The employee app checks for a
 new directory version at startup and every 15 seconds. It downloads changed
 entries by hash and removes withdrawn entries from its local SQLite index.
@@ -70,15 +80,15 @@ model loads on first use. Directory sync sends versions and keys. The chosen
 Personal Agent model still processes your message, and the selected provider
 receives the delegated task.
 
-Click the star beside a company agent in **Discover** to save it under
-**Saved** (已加入) for this company session. The locally stored ID, name,
+Click the star beside a published agent in **Discover** to save it under
+**Saved** (已加入) for this directory session. The locally stored ID, name,
 capability descriptions and availability are included on subsequent owner
 turns, including after a restart. A direct call skips directory search and
 query embedding. Saving also gives relevant search results a small ranking
 bonus. Removing the star removes the agent from the known roster. Execution
-and credentials stay on the company server.
+and credentials stay in the provider workspace.
 
-## Connect employees
+## Connect workspaces
 
 On the company server, enable member email sign-in as described below and
 create `company-people.json` in its data directory. Each entry has a display
@@ -86,6 +96,7 @@ name and the email address verified at sign-in.
 
 ```json
 [
+  { "name": "Operations", "email": "ops@example.com", "official": true },
   { "name": "Ada", "email": "ada@example.com", "department": "Sales" },
   { "name": "Ming", "email": "ming@example.com" }
 ]
@@ -98,18 +109,25 @@ the data directory of their personal app. Restart the app after signing in.
 node scripts/company-login.ts https://agents.example.com ada@example.com --people
 ```
 
-Omitting `--people` grants only company services.
+Omitting `--people` grants access to published agents only.
 
-## Share a local agent's capabilities
+Connected providers poll the directory every two seconds over their
+outbound connection. The directory marks a provider offline after 15 seconds
+without a poll. The authenticated email and local agent ID give each publication a stable identity across sign-ins. The
+directory derives the workspace name and official marker from
+`company-people.json`. An optional `workspace.json` in the directory data
+folder supplies the same fields for its own local agents.
+
+## Share private capabilities with selected members
 
 1. Open the agent on the provider's computer. Enable its MCP servers and
    Skills, then open the agent's settings and choose **Capabilities and sharing**
    (能力与共享). The app lists enabled model-invocable Skills and allowed
    MCP tools. It asks the agent's model to suggest names, descriptions and
    tool bindings. The suggestions stay private until the owner publishes.
-2. Select a capability and review its suggested tools. New publications
-   show the agent name and selected capability to all company members.
-   Existing recipient restrictions stay in effect. The server and provider
+2. Choose **Member sharing** (按成员共享), select a capability and
+   review its suggested tools and recipients. Existing recipient
+   restrictions stay in effect. The server and provider
    both check access. Unpublished agents stay private.
 3. Review data access. The MCP runs with the provider's account. Choose a
    caller field to have the host supply the authenticated member email in
@@ -157,7 +175,7 @@ working `instances.dshNewApi` custom ACP command and DSH profile. The DSH
 profile selects the model. Provision only empty, stopped workspaces. The
 provisioning command selects DSH and disables other configured instances.
 
-1. Set up [company sign-in](#publish-services) and the [people directory](#connect-employees).
+1. Set up [company sign-in](#host-a-directory) and the [people directory](#connect-employees).
    Use the same two member addresses in both. Provision the company workspace
    and start it on port 8899.
 
@@ -210,6 +228,15 @@ availability and buying tickets. The private document assistant saves local
 Markdown. Each calendar assistant can read busy times from its owner's
 private events and confirmed meetings through a dedicated stdio MCP tool.
 
+For additional local workspaces, add a `workspaces.json` file in
+`OMB_COMPANY_DIR` (default `~/.openmausbot-company`). Each entry names an
+already provisioned subdirectory with its own configuration and directory
+session. Reserve the following port for its webhook receiver.
+
+```json
+[{ "dir": "studio", "port": 8920 }, { "dir": "research", "port": 8922 }]
+```
+
 ## Verify the integration
 
 From a checkout with dependencies installed and Node 24, run
@@ -223,7 +250,7 @@ base and a simulated email provider. They cover the login script, discovery,
 a question returning to the employee's chat, and access changes. Each fixture
 removes its own data when it closes.
 
-## Publish services
+## Host a directory
 
 1. Start a [self-hosted server](self-hosting.md) with a separate data directory
    from the employee app. Set up [email sign-in](self-hosting.md#sign-in-with-your-email).
@@ -233,7 +260,7 @@ removes its own data when it closes.
 2. On a shared host set `OMB_LOOPBACK_TRUST=service`. Use HTTPS between computers.
    For an internal mail relay configure `OMB_SIGNIN_SMTP_URL` and
    `OMB_SIGNIN_SMTP_FROM`. The default email service uses the OpenMausBot control plane.
-3. Create a dedicated bot for each service. Choose a provider with one-shot
+3. Optionally publish local agents from the directory workspace. Choose a provider with one-shot
    `generateText` support (Claude or OpenAI Chat) or a dedicated text-only
    ACP profile as described below. Configure its instructions
    and member visibility, and get its ID from `openmausbot bots`.
@@ -242,11 +269,12 @@ removes its own data when it closes.
    desired capabilities, review the selected tools and publish. Choosing a
    Skill also selects its suggested read-only dependencies. Review each write
    tool explicitly. Publishing one allows members to make changes using the
-   company's account without individual administrator approval.
+   provider's account without individual approval.
 5. Use the same screen to edit or withdraw a service. Review and republish
    after changing a Skill, tool schema or MCP connection. The host checks
    published revisions before executing tools. It stores the publication in
-   `company-services.json` under the server's data directory.
+   `published-agents.json` in the provider workspace. Existing installations
+   keep their `company-services.json` file.
 
 ### Try a separate document library
 
@@ -274,19 +302,19 @@ model and selected SKILL.md files. Its model chooses operations and arguments
 from the published schemas and can use results in subsequent steps. The host
 handles stdio or remote MCP calls. At each step the model may answer,
 invoke an operation, search for a missing capability or ask another service
-to resolve a dependency. Company-side searches use the same keyword and
+to resolve a dependency. Provider searches use the same keyword and
 embedding ranking as the employee workspace, with up to six matches.
 Only active published services visible to the original employee can take
 part. Helpers can use read-only operations and consult other services.
 The server checks publication and access again during execution.
 
-The company service handling the initial request counts as level one.
-A task can enter five company levels and run ten company requests in
+The first published agent counts as level one.
+A task can enter five levels and run ten requests across all workspaces in
 a shared two-minute window. Each service gets up to eight model decisions.
 The host excludes ancestors from discovery and rejects cycles and repeat
 requests to the same provider with the same normalized question. At the
 limit the model is asked to report the evidence it has and unresolved gaps.
-The company endpoint returns a `trace` of executed services and directory
+The `POST /api/directory/agents` endpoint returns a `trace` of executed services and directory
 matches with their depth alongside `reply`. The trace omits questions,
 MCP arguments and document contents.
 
@@ -333,7 +361,7 @@ model call. The host runs the tool once before the final reply. Use a trusted
 MCP service with a read-only account limited to data every viewer may access.
 The MCP call uses the bot's connection, so it shares that account's data access.
 
-## Connect a Personal Agent
+## Sign in to a directory
 
 From the checkout on the employee computer, run
 

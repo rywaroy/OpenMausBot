@@ -5,14 +5,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { allowsTool } from "../shared/tool-scope.ts";
 import { writeFileAtomic } from "./atomic.ts";
-import type { CompanyLink } from "./company-link.ts";
+import type { WorkspaceLink } from "./workspace-link.ts";
 import { createSharing, fingerprint, withTools, type CapabilityHost, type Grant } from "./capability-sharing.ts";
 import { invocation, type Exchange, type Mailbox, type Option } from "./peer-exchange.ts";
 import { redactSecretsInText } from "./redact.ts";
 
 type Local = { thread: string; prompt?: string; state?: Exchange["state"]; peer?: string; params?: Record<string, unknown>[]; version?: string };
 
-export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullable<CompanyLink["exchange"]> }) {
+export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullable<WorkspaceLink["exchange"]> }) {
   const { dir, store, exchange, generate } = deps;
   const sharing = createSharing(deps, async () => { await exchange({ kind: "publish", grants: sharing.publish() }); });
   const file = join(dir, "peer-threads.json");
