@@ -17,9 +17,10 @@ requests. Each provider runs its own model, Skills and MCP tools.
    provider immediately. Directory views update on the next sync.
 2. Open **Discover** (探索与发现) from the sidebar to search by capability,
    person, department, name or email. The **Official** filter shows agents
-   from workspaces marked by the directory administrator. This marker
-   affects presentation only. A public agent owned by a person is available
-   through exactly the same interface as one managed by a department.
+   from workspaces marked by the directory administrator. The automatic
+   name hint for personal records skips these accounts so a department
+   name will not be mistaken for a colleague. Agents published by people
+   and departments use the same search and execution protocol.
 3. Ask a question in your own conversation. In a private owner task,
    `search_directory` returns up to six candidates. Use `coordinate_bots`
    with the exact target returned for a published agent. Saved agents,
@@ -44,15 +45,30 @@ description with `私人`, `私有`, `仅本人`, `仅自己`, `private` or `own
 When a personal task with directory access proposes a lookup on a marked
 agent, the caller's model makes a separate text-only decision before delivery.
 It identifies the parts of the original request about the user's own records
-or activity, then checks that the proposed assignment is confined to those
-parts. Only an `OWN` decision sends the assignment. The direct request uses
+or activity, then checks both the proposed message and its completion
+criteria against those parts. An ownership claim supplied by the proposed
+assignment alone has no authority. The model should skip a private lookup if the original
+request leaves ownership unclear. To send an assignment, the decision
+must contain `OWN`, a space and a verbatim passage from the request that
+supports ownership. The host checks for a contiguous match. The model
+judges what the passage means. The host remembers refusals by local
+agent for that turn, including requests made via its short ID. Repeating
+the refused message skips model review. The caller may narrow the request once. A second
+refusal closes that source until the next user turn. An outgoing request
+that includes a confirmed private task or a task from a twice-refused
+source is blocked, ignoring case, punctuation and spaces. This check
+covers copied text. Paraphrases still depend on the model keeping the
+private part local. Other questions stay available. The direct request uses
 up to 20,000 characters of redacted, normalized user text. Work handed on
 uses the short request recorded by the host.
 
 Ask about several people in one message if needed. The assistant can
 search for a colleague and separately query the user's marked local agent.
-The local agent receives only its own assignment. A colleague's unavailable
-records remain unresolved. The routing check relies on model judgment and
+The local agent receives a separate brief for the user's part. The
+assignment also quotes up to 400 characters of the original request to
+preserve context and restrictions. That quote can include other names.
+The brief defines what to look up. A colleague's unavailable records
+remain unresolved. The routing check relies on model judgment and
 the local agent's description. Access control on shared capabilities is
 checked independently.
 
@@ -61,7 +77,7 @@ its personal and library index, a locally installed reference skill
 that fits the index budget is included directly after secret redaction.
 Learned rules and library entries keep their normal index behavior.
 For a delegated private lookup, the agent can signal an empty result
-with a first line of `No matching record.`. In that case the coordinator
+with a first line of `This lookup returned no match.`. In that case the coordinator
 passes only that sentence to the caller. A partial match should return
 the requested fields that were found and identify the remaining gaps.
 
@@ -82,8 +98,24 @@ When a direct owner request names directory members, the host issues
 personal targets for the matched members only. A person search can
 include the full name or email followed by a field. The local index
 matches the extra words against the member's identity and the names and
-descriptions of agents visible to the caller. Search each person separately
-and use email or department to resolve a shared name.
+descriptions of agents visible to the caller. The tool shows these entries
+under `visibleToRequester`. When a person lookup finds no match, the
+assistant asks the user to confirm the name or email. When an identified
+person has no matching entry, it reports what it can access.
+
+The assistant searches separately for each person whose records the
+user requests. It uses the person's full email or their name and
+department separated by a space. A search that matches several people
+returns contacts for clarification and no personal targets. Resolving
+a namesake also requires an email or distinguishing department in the
+original request. The assistant checks whose identity each detail
+describes before adding it to the search.
+The assistant can ask which person was intended and finish independent
+lookups in the same reply. The next user message starts a fresh lookup.
+If the user replies with just a department, the assistant can search for
+the name again and the host uses that department to resolve it. Results
+for namesakes include the department when available and the email so
+that values stay with their owners.
 
 The provider still checks the authenticated caller against the share.
 If a slower assignment resumes the same request, the caller receives
@@ -159,6 +191,16 @@ Exact names, people-only searches and browsing skip query embedding. The CPU
 model loads on first use. Directory sync sends versions and keys. The chosen
 Personal Agent model still processes your message, and the selected provider
 receives the delegated task.
+
+For capability lookups of one or two space-separated terms the assistant
+also compares the best similarity per online provider. A provider scoring at least 0.45 can join the usual
+0.55 matches if it leads the next provider by at least 0.02. Multiple
+descriptions from the same provider compete as one. For a compound
+phrase written without spaces, the last word can identify the requested
+field. A close candidate whose description contains that field can join
+a strong match when the score gap is at most 0.1 divided by the number
+of words. The assistant still checks the entity and the requested field
+before delegating.
 
 When an agent search returns fewer than six matches, the first page can
 include additional names as search terms. With local embeddings these
@@ -406,22 +448,51 @@ The `POST /api/directory/agents` endpoint returns a `trace` of executed services
 matches with their depth alongside `reply`. The trace omits questions,
 MCP arguments and document contents.
 
-For a shared record lookup, two distinct lines may each contain a different
+For a shared record lookup, the provider asks for the original field name,
+verb and unit alongside the value so the caller can interpret the excerpt.
+Two distinct lines may each contain a different
 pair of adjacent letters or digits from the question that occurs on that
 line alone. In this case the provider asks the model to return each
 subject's name as a separate excerpt before its values. This formatting
 hint leaves the choice of records and fields to the provider. Every
 excerpt, including the subject name, must match the source verbatim.
 
+For published capabilities the provider sees each line of a read result
+separately. It checks whose record supplies each condition before
+combining passages across records. This includes general rules that
+expressly cover the requested subject. The host keeps the original
+line breaks when checking an excerpt or verifying a write.
+
 For factual lookups the host checks each proposed excerpt of up to
 1,200 characters against redacted read results or verbatim excerpts
-supplied by the next provider. The reply contains all matching passages.
+supplied by the next provider. When the relevant phrases are separated
+by other words, the provider can send each phrase as its own excerpt.
+The reply contains all matching passages.
 The published response also carries up to five as structured citations.
-A summary from another agent cannot be cited on its own. A provider can also label
-requested fields missing from those records in the optional `missing`
-array. Those labels travel separately from the verbatim excerpts. For
-calculations and synthesis, the agent can return an answer alongside
-supporting excerpts.
+The host keeps provider interpretations separate from supporting excerpts.
+Only passages verified against the source qualify as citations. A provider
+can also flag fields it could not locate in the optional `missing` array.
+The calling assistant checks its original question against the excerpts.
+Labels supplied by another model can describe the same value using
+different terms, so the handoff omits those labels.
+
+For a partial answer to a user request with verified excerpts, the
+caller checks those field names against its local directory. A field
+must appear literally in the request, be absent from the excerpts and
+match the description of exactly one online published provider. The
+caller skips the provider it just asked and those consulted in the
+delegation trace. A suggestion gives the Personal Agent the provider's
+name and matching description. The Personal Agent decides whether the
+original request permits another source and whether that source covers
+the missing information. This step runs locally without an embedding
+or another model call.
+
+For a factual lookup with no matching record, the provider's decision
+can be `{"action":"no_match"}`. The host returns `This lookup returned no match.`
+without repeating the proposed fact or unrelated records. A partly
+answered request still uses the matching excerpts. If the model supplied
+an excerpt and it failed verification, the host reports it as unverified.
+A search miss describes the result of that lookup only.
 
 For a shared personal lookup the owner’s agent checks each proposed
 excerpt against the redacted tool results from that request. An empty
@@ -429,11 +500,13 @@ list or a list with no exact matches leaves the facts unverified.
 The owner identifies whose records were searched. Authorship needs
 separate evidence.
 
-For each requested field, check the person, record and conditions it
-refers to. Use identifiers from one record to look up related records.
-If the matching source leaves a field unspecified, report the gap and
-finish the other parts. When replies arrive separately, combine them in
-the final answer to the original request.
+Check each requested field against its own subject, time range and units.
+Use names and identifiers from one record to look up properties of a
+related object. A record that supplies a location can answer where an
+event takes place. A question about that location's capacity still needs
+evidence about the location. If the source for a field leaves it
+unspecified, state what the lookup could establish and finish the other
+parts. Combine results that arrive separately in one final answer.
 
 Existing file-based services can use a fixed read-only lookup. Example
 `company-services.json` with placeholder IDs:

@@ -301,7 +301,7 @@ import { createRoomJobs, parallelRoomJobsEnabled, type RoomRoundLine } from "./h
 import { markGroupThreadUnreadAfterTurn } from "./group-task-state.ts";
 import { createDelegatedLevel } from "./host/delegated-level.ts";
 import { createLiveApprovalMode } from "./host/live-approval.ts";
-import { createDirectoryTurn, emptyPrivateResult, peerReadGuidance, privateScopePrompt, privateSource, type PeerLookups } from "./directory-turn.ts";
+import { confirmsPrivateScope, createDirectoryTurn, emptyLookupResult, peerReadGuidance, privateScopePrompt, privateSource, withCompletionCriteria, type PeerLookups } from "./directory-turn.ts";
 import { directoryInstructions } from "./directory-instructions.ts";
 import { CONSENT_RULE, continuedOrigin, escapeNotes, labelledLine, OUTSIDE, OUTSIDE_EVENT, peerLineText, peerProvenanceNote, quoteInNote, reportNote, requestWorkOrigin, type WorkOrigin } from "./peer-provenance.ts"; import { lineNote, PROVENANCE_PROMPT } from "./provenance-label.ts"; import { openRoomThread } from "./host/room-new-thread.ts"; import { createLivePageWake } from "./host/live-page-wake.ts"; import { createLineLabels } from "./host/line-labels.ts";
 import { decideRoomPost, emptyRoomPostBudget, lastHumanRoomMessageAt, type RoomPostAttempt, type RoomPostBudget } from "./room-post-budget.ts";
@@ -4020,8 +4020,8 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
         let done = false;
         const finish = (outcome: DirectTurnOutcome) => {
           if (done) return;
-          if (privateAssignment && outcome.ok && outcome.text.split("\n", 1)[0] === emptyPrivateResult) {
-            outcome = { ...outcome, text: emptyPrivateResult };
+          if (privateAssignment && outcome.ok && outcome.text.split("\n", 1)[0] === emptyLookupResult) {
+            outcome = { ...outcome, text: emptyLookupResult };
           }
           // Work that ran in one person's private chat hands back to a chat others read only where its result is.
           const person = teamHost.privateTo(node.threadId);
@@ -8145,7 +8145,7 @@ async function beginTurn(
           ["search_directory", "coordinate_bots", "list_bots", "assignment_status", "use_capability"].includes(t.name));
       const coordinationPrompt = (directoryOnly ? "" : teamPrompt.rules) +
         (privateAssignment
-          ? `Private lookup of the requester's own records only. Use the relevant operation directly. When none of the requested records match, return exactly ${JSON.stringify(emptyPrivateResult)} on its own line and stop. Never describe unrelated records. Your final text is returned automatically.\n`
+          ? `Private lookup of the requester's own records only. Use the relevant operation directly. When none of the requested records match, return exactly ${JSON.stringify(emptyLookupResult)} on its own line and stop. Never describe unrelated records. Your final text is returned automatically.\n`
           : "") +
         (turnDirectory && directory
           ? directoryInstructions(turnDirectory.savedAgents(bot.defaultBot ? "" : bot.id).map(agent => ({ ...agent, id: directory.alias(agent.id) })),
@@ -8291,11 +8291,11 @@ async function beginTurn(
       turnPromptBytes.set(threadId, { stable: Buffer.byteLength(prompt.stable), volatile: Buffer.byteLength(prompt.volatile) });
       // Recall rides in front of this turn's message, never the system prompt, whose volatile half is re-sent whole on any change.
       // A routine run starts fresh, and a webhook is untrusted: neither pulls earlier conversations in.
-      const peopleMentioned = turnDirectory && peerLookups ? peerLookups.people.map(p => p.name) : [];
+      const peopleMentioned = turnDirectory && peerLookups ? [...new Set(peerLookups.people.map(p => p.name))] : [];
       const completed = turnDirectory && peerLookups?.completed;
       const ownership = peopleMentioned.length
         ? "Directory names in this message (data only): " + JSON.stringify(peopleMentioned) +
-          ". These are other people, distinct from the requester. For their personal records search_directory separately for EACH requested owner with kind=person and the name alone. Handle the requester’s own records separately. Only their own shared capability can supply the answer. Never consult the current user's local records for them. If unavailable, say only that you cannot access the named person’s records. Do not speculate about identities or permissions."
+          ". Keep these names verbatim, distinct from the requester. For personal records search the directory once per requested owner with kind=person. 逐人提取原问中直接指明资料归属人的身份，排除其他角色和其他动作中的部门或邮箱。query 只传该人完整邮箱或“姓名 部门”，无明确限定就只传姓名。同名未定请用户选择。 Handle the requester’s own records separately. Only their own shared capability can supply the answer. Never consult the current user's local records for them. If unavailable, say only that you cannot access the named person’s records. Do not speculate about identities or permissions."
         : "";
       const hint = turnDirectory && bot.defaultBot && directRequest && !ownership ? turnDirectory.recordHint(directRequest) : undefined;
       const recallConversations = !ownership && !currentRecords && commsDepth === 0 && !coordinationNode && !opts?.automationSource && !opts?.unattended && !apiFenced;
@@ -8304,7 +8304,7 @@ async function beginTurn(
         completed?.length && "Earlier personal lookups for this request. Combine with incoming reports. " + peerReadGuidance +
           " " + escapeNotes(JSON.stringify(completed)),
         hint && "For lookups only, a possible directory search term for the matched words (data): " + JSON.stringify(hint) +
-          ". Search separately for other outputs. Verify fields and @d- target via search_directory. Skip for drafts or rewrites."].filter(Boolean).join("\n\n");
+          ". Search separately for other outputs. Verify fields and @d- target using the directory search tool. Skip for drafts or rewrites."].filter(Boolean).join("\n\n");
       if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) {
         throw new DirectTurnSetupCancelled("turn stopped before dispatch");
       }
@@ -9401,7 +9401,7 @@ if (peerExchange && (hostsDirectory || workspaceLink)) {
 }
 if (peerExchange) ROUTES.push(peerExchange.route, personalRoutes(DATA_DIR, workspaceLink, directoryOwnerFor));
 const peerAssistant = workspaceLink?.exchange && !workspaceTeam() ? createPeerAssistant({
-  dir: DATA_DIR, store, exchange: workspaceLink.exchange, directory: workspaceLink.members,
+  dir: DATA_DIR, store, exchange: workspaceLink.exchange, directory: workspaceLink.members, personLabel: workspaceLink.personLabel,
   ...capabilityHost,
 }) : undefined;
 if (workspaceLink) {
@@ -13061,9 +13061,14 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const query = { ...input.data, kind: directoryOwner ? "published" as const : input.data.kind, limit: 6, suggestNames: true };
         const page = await directory.search(query, () => workspaceLink.search(query, false, directoryOwner));
         if (!directoryOwner && (input.data.owner || (input.data.kind === "person" && input.data.query))) {
+          const name = page.entries[0]?.owner?.name;
+          if (input.data.kind === "person" && page.total > 1 && name && page.entries.every(e => e.owner?.name === name)
+            && directory.directRequest && directory.peers?.people.length === 0) {
+            directory.peers.people = workspaceLink.mentionedPeople(directory.directRequest, name);
+          }
           const email = input.data.owner ?? (page.total === 1 ? page.entries[0]?.owner?.email : undefined);
-          const shared = email ? workspaceLink.sharedBy(email) : [];
-          return json(res, 200, { ...page, shared: directory.forPerson(shared) });
+          const shared = directory.forPerson(email ? workspaceLink.sharedBy(email) : []);
+          return json(res, 200, { ...page, shared, ambiguous: page.total > 1 && !email });
         }
         return json(res, 200, page);
       }
@@ -13088,7 +13093,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               description: b.description || undefined,
             };
           });
-        const elsewhere = [placesElsewhere.roster("tool", botLink.reaches), directoryAllowed && "Call listed agents directly by id. For other workspaces and colleagues use search_directory."].filter(Boolean).join("\n");
+        const elsewhere = [placesElsewhere.roster("tool", botLink.reaches), directoryAllowed && "Call listed agents directly by id. For other workspaces and colleagues search the directory."].filter(Boolean).join("\n");
         return json(res, 200, { bots: [...bots, ...botLink.link.agents().filter((one) => linkedRoster.reaches(sender, one.id)), ...remoteHandoff.agents(), ...(directoryAllowed && workspaceLink ? workspaceLink.savedAgents(directoryOwner) : [])], elsewhere: elsewhere || undefined });
       }
       if (await dispatchRoutes([createInternalThreadRoutes({
@@ -13462,15 +13467,19 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             if (targets.length !== 1 || destination || origin.kind !== "user") {
               return refuse(403, "Private source. Send the owner's private lookup to its source alone.");
             }
-            const request = quoteInNote(internalCapability.directory?.directRequest ?? origin.request, 20000);
-            const scope = await capabilityHost.generate(internalSender.id, privateScopePrompt(
-              request, addressed, call.message, internalCapability.directory?.peers?.people.map(p => p.name),
-            ));
+            const directory = internalCapability.directory ??= createDirectoryTurn();
+            const task = call.message.trim();
+            const scope = await directory.checkPrivateTask(addressed.id, task, async () => {
+              const request = quoteInNote(directory.directRequest ?? origin.request, 20000);
+              const prompt = privateScopePrompt(request, addressed, withCompletionCriteria(task, call.doneWhen), directory.peers?.people.map(p => p.name));
+              return confirmsPrivateScope(request, await capabilityHost.generate(internalSender.id, prompt));
+            });
             requireActiveInternalCapability();
-            if (scope.trim() !== "OWN") {
-              return refuse(403, internalCapability.directory?.askedAboutPerson
-                ? "Private source. Local records cannot answer for another person. Search each remaining owner separately with search_directory kind=person. Use their matching @p- targets. Only report lack of access for the missing items."
-                : "Private source. 委派超出用户原话的私人范围。仅当用户明确询问本人记录时，去掉额外字段后只查所问部分。共享资料按所需字段 search_directory。");
+            if (scope === "closed") return refuse(403, "Private source. 本轮已拒绝这项查询，停止尝试此来源。请勿转发私人问题。仅标明该项未能读取，继续处理其余问题。");
+            if (scope === "narrow") {
+              return refuse(403, directory.askedAboutPerson
+                ? "Private source. Local records cannot answer for another person. Search the directory for each remaining owner separately with kind=person. Use their matching @p- targets. Only report lack of access for the missing items."
+                : "Private source. 未确认这项委派属于用户本人的私人范围。勿换说法重试，勿转发私人问题。夹带了额外字段时可删去再查一次。其他人的资料查 kind=person，组织资料查 kind=capability。");
             }
             privateLookup = true;
           } else if (internalCapability.directory?.askedAboutPerson) {
@@ -13577,7 +13586,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           const result = await coordinator.takeReply(generation, localRequest, requireActiveInternalCapability);
           if (result) {
             return { status: 200, body: { requestId: localRequest, result,
-              message: "这是用户本人的本地记录。只照录所问字段，省略相邻字段和对可见性、唯一性及历史的推断。若返回 No matching record. 这一项只答“本次未查到”，到此为止。Keep private data out of shared requests. Complete independent parts." } };
+              message: `这是用户本人的记录。只给所问字段，称“你的记录”。收到“${emptyLookupResult}”时只答“本次未查到”。直接按隐私要求分开处理，省略保存位置、处理经过、传输范围和承诺。Keep private data out of shared requests. Complete independent parts.` } };
           }
         }
         const sent = refused.length < receipts.length;
@@ -13657,6 +13666,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const botIds = parsed.data.botIds.map(id => internalCapability.directory?.targets.get(id.replace(/^d-/, "@d-")) ?? id);
         if (directoryAllowed && botIds.some(id => id.startsWith("@d-"))) {
           return json(res, 400, { error: "Unknown directory alias. Use the exact target from this turn." });
+        }
+        const transferError = internalCapability.directory?.transferError(withCompletionCriteria(message, doneWhen));
+        if (transferError && botIds.some(id => remoteHandoff.resolve(id, directoryOwner))) {
+          return json(res, 403, { error: transferError });
         }
         if (internalCapability.directory?.askedAboutPerson && botIds.some(id => {
           const peer = remoteHandoff.resolve(id, directoryOwner);

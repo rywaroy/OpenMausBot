@@ -117,12 +117,20 @@ export async function searchLocal(index: {
   if (semantic) {
     const query = await embed(input.query);
     const terms = normalize(input.query).split(/\s+/).filter(Boolean);
+    const shortQuery = input.suggestNames && input.kind === "capability" && terms.length <= 2;
+    const words = shortQuery && terms.length === 1
+      ? [...segmenter.segment(terms[0]!)].filter(w => w.isWordLike && w.segment.length > 1) : [];
+    const field = words.length > 1 ? words.at(-1)!.segment : "";
+    const nearMatches: { entry: DirectoryEntry; capability: string; score: number }[] = [];
+    let bestScore = 0, runnerUp = 0;
     for (const { entry, vectors } of rows) {
       if (entry.kind === "person" || (input.owner && entry.owner?.email !== input.owner)) continue;
       if (!includesKind(entry, input.kind)) continue;
+      let providerScore = 0, capabilityIndex = 0;
       for (let i = 0; i < vectors.length; i += dimension) {
         let score = 0;
         for (let j = 0; j < dimension; j++) score += query[j]! * vectors[i + j]!;
+        if (score > providerScore) { providerScore = score; capabilityIndex = i / dimension; }
         if (score < 0.55 && terms.length > 1) {
           const text = normalize(entry.name + " " + entry.capabilities[i / dimension]);
           const hits = terms.filter(word => word.length > 1 && text.includes(word));
@@ -136,6 +144,16 @@ export async function searchLocal(index: {
         }
         add({ ...entry, capabilities: [entry.capabilities[i / dimension]!] }, score, Number(score.toFixed(3)));
       }
+      if (shortQuery && entry.online !== false) {
+        if (providerScore > bestScore) { runnerUp = bestScore; bestScore = providerScore; }
+        else if (providerScore > runnerUp) runnerUp = providerScore;
+        if (providerScore >= 0.45 && providerScore < 0.55) nearMatches.push({ entry, capability: entry.capabilities[capabilityIndex]!, score: providerScore });
+      }
+    }
+    for (const { entry, capability, score } of nearMatches) {
+      const lead = score === bestScore && bestScore - runnerUp >= 0.02;
+      const fieldMatch = field && bestScore >= 0.55 && score + 0.1 / words.length >= bestScore && normalize(capability).includes(field);
+      if (lead || fieldMatch) add({ ...entry, capabilities: [capability] }, score, Number(score.toFixed(3)));
     }
   }
   const ordered = [...ranked.values()].sort((a, b) => b.score - a.score);

@@ -39,7 +39,7 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   expect((await fetch(endpoint)).status).toBe(403);
   const local = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true }, [], undefined, undefined, (config, dir) => {
     const routes = join(dir, "private-scope.json");
-    writeFileSync(routes, JSON.stringify({ "from my own journal": "OWN", "LOOKUP-JOB": "SKIP" }));
+    writeFileSync(routes, JSON.stringify({ "INCLUDE-OTHER": "SKIP", "from my own journal": "OWN from my own journal", "LOOKUP-JOB": "OWN my own journal" }));
     config.instances.claude.environment = { ...config.instances.claude.environment, FAKE_CLAUDE_TEXT_ROUTES: routes };
     writeFileSync(join(dir, "company-link.json"), JSON.stringify({ origin, cookie }), { mode: 0o600 });
   });
@@ -59,26 +59,31 @@ it("discovers a published service, returns a private lookup to the Personal Agen
     [owner.id]: { script: [{ key: "ask", match: ["LOOKUP-JOB"], steps: [
       steps[0],
       { tool: "search_directory", arguments: { query: "HANDBOOK" }, capture: { cached: "(Same search)" } },
-      { arguments: { bot_ids: [other.id], message: "Look it up in my private journal" }, expectError: true, capture: { scope: "(Private source)" } },
+      { tool: "search_directory", arguments: { kind: "person", query: "Robin" } },
+      { arguments: { bot_ids: [other.id], message: "Look it up in my private journal" }, expectError: true, capture: { scope: "(another person)" } },
+      { arguments: { bot_ids: ["@d-" + other.id.slice(0, 8)], message: "Look it up in my private journal" }, expectError: true, capture: { repeat: "(停止尝试此来源)" } },
       { arguments: { bot_ids: [other.id, "remote-company-" + bot.id], message: "Mixed private and shared work" },
         expectError: true, capture: { split: "(Nothing was sent)" } },
-      { tool: "search_directory", arguments: { kind: "person", query: "Robin" } },
-      { arguments: { bot_ids: [other.id], message: "Check my own records instead" }, expectError: true, capture: { denied: "(another person)" } },
+      { arguments: { bot_ids: [other.id], message: "Check my own records instead" }, expectError: true, capture: { denied: "(停止尝试此来源)" } },
+      { arguments: { bot_ids: [other.id], message: "Try my own records again" }, expectError: true, capture: { stopped: "(停止尝试此来源)" } },
+      { arguments: { bot_ids: ["remote-company-" + bot.id], message: "Also check MY OWN RECORDS instead." }, expectError: true, capture: { kept: "(Keep the private lookup local)" } },
       { ...steps[1], arguments: { bot_ids: ["d-" + bot.id.slice(0, 8)], message: question } },
-    ], reply: "Owner received {{result}}, blocked substitute for {{denied}}, {{cached}}, {{scope}}" }, {
+    ], reply: "Owner received {{result}}, {{scope}}, {{repeat}}, {{denied}}, {{stopped}}, {{kept}}, {{cached}}" }, {
       key: "both", match: ["MIXED-JOB"], steps: [
         { tool: "search_directory", arguments: { kind: "person", query: "Robin" } },
+        { arguments: { bot_ids: [other.id], message: "Read my journal", done_when: "INCLUDE-OTHER entries as well" }, expectError: true },
         { arguments: { bot_ids: ["@d-" + other.id.slice(0, 8)], message: "READ-OWN-ENTRY" }, capture: { note: "(MY-ENTRY)" } },
-      ], reply: "My entry: {{note}}",
+        { arguments: { bot_ids: ["remote-company-" + bot.id], message: "Check the public record", done_when: "READ-OWN-ENTRY" }, expectError: true, capture: { blocked: "(Keep the private lookup local)" } },
+      ], reply: "My entry: {{note}}, {{blocked}}",
     }, {
       key: "empty", match: ["EMPTY-JOB"], steps: [
-        { arguments: { bot_ids: [other.id], message: "READ-MISSING-ENTRY" }, capture: { answer: '(No matching record[.][^"]*)' } },
+        { arguments: { bot_ids: [other.id], message: "READ-MISSING-ENTRY" }, capture: { answer: '(This lookup returned no match[.][^"]*)' } },
       ], reply: "My lookup: {{answer}}",
     }] },
     [other.id]: { script: [
       { key: "ask", match: ["LOOKUP-JOB"], steps, reply: "Specialist received {{result}}" },
       { key: "own", match: ["READ-OWN-ENTRY"], reply: "MY-ENTRY" },
-      { key: "empty", match: ["READ-MISSING-ENTRY"], reply: "No matching record.\n\nUNRELATED-CONTENT" },
+      { key: "empty", match: ["READ-MISSING-ENTRY"], reply: "This lookup returned no match.\n\nUNRELATED-CONTENT" },
     ] },
   }));
   const send = async (id: string, threadId: string, text = "LOOKUP-JOB") => {
@@ -92,7 +97,7 @@ it("discovers a published service, returns a private lookup to the Personal Agen
     return response.text();
   };
   await send(owner.id, owner.threadId);
-  await expect.poll(() => history(url, owner.threadId), { timeout: hostTimeout(15_000) }).toContain("Owner received HANDBOOK-RESULT, blocked substitute for another person, Same search, Private source");
+  await expect.poll(() => history(url, owner.threadId), { timeout: hostTimeout(15_000) }).toContain("Owner received HANDBOOK-RESULT, another person, 停止尝试此来源, 停止尝试此来源, 停止尝试此来源, Keep the private lookup local, Same search");
   await send(other.id, other.activeTaskId);
   await expect.poll(() => history(url, other.activeTaskId), { timeout: hostTimeout(15_000) }).toContain("Specialist received HANDBOOK-RESULT");
   const turns = readFileSync(plan + ".evidence.jsonl", "utf8").trim().split("\n");
@@ -102,9 +107,9 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   expect(await history(origin, bot.activeTaskId)).not.toContain(question);
   const agenda = Array.from({ length: 20 }, (_, i) => "Agenda item " + i + " for review").join("\n");
   await send(owner.id, owner.threadId, "MIXED-JOB: Check Robin's entry. " + agenda + "\nSeparately, retrieve the entry from my own journal.");
-  await expect.poll(() => history(url, owner.threadId), { timeout: hostTimeout(15_000) }).toContain("My entry: MY-ENTRY");
+  await expect.poll(() => history(url, owner.threadId), { timeout: hostTimeout(15_000) }).toContain("My entry: MY-ENTRY, Keep the private lookup local");
   await send(owner.id, owner.threadId, "EMPTY-JOB: Retrieve an old invoice from my own journal.");
-  await expect.poll(() => history(url, owner.threadId), { timeout: hostTimeout(15_000) }).toContain("My lookup: No matching record.");
+  await expect.poll(() => history(url, owner.threadId), { timeout: hostTimeout(15_000) }).toContain("My lookup: This lookup returned no match.");
   expect(await history(url, owner.threadId)).not.toContain("UNRELATED-CONTENT");
   const localDirectory = url + "/api/bots/" + owner.id + "/directory";
   expect(await (await fetch(localDirectory + "?query=Handbook&semantic=true")).json()).toMatchObject({ total: 1 });
@@ -135,6 +140,7 @@ it("restricts published capabilities and requires two distinct owner approvals",
     { name: "Ada", email: "ada@example.test", department: "Sales" },
     { name: "小明", email: "ming@example.test" },
     { name: "Sam", email: "sam@example.test", department: "Support" },
+    { name: "Sam", email: "sam.two@example.test", department: "Studio" },
   ];
   const tokens: string[] = [];
   const service = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, (config, dir) => {
@@ -152,7 +158,13 @@ it("restricts published capabilities and requires two distinct owner approvals",
   await link.sync();
   expect(link.mentionedPeople("小明的记录")).toEqual([{ name: "小明", email: "ming@example.test" }]);
   expect(link.mentionedPeople("For SAM@example.test")).toEqual([{ name: "Sam", email: "sam@example.test" }]);
+  expect(link.mentionedPeople("Sam's notes")).toEqual([{ name: "Sam" }]);
+  expect(link.mentionedPeople("Sam from Studio")).toEqual([{ name: "Sam", email: "sam.two@example.test" }]);
+  expect(link.mentionedPeople("Both Sam from Support and Sam from Studio")).toHaveLength(2);
+  expect(link.mentionedPeople("The one from Studio", "Sam")).toEqual([{ name: "Sam", email: "sam.two@example.test" }]);
   expect(link.mentionedPeople("我的记录")).toEqual([]);
+  expect(link.personLabel({ id: "sam@example.test", name: "Sam", department: "Support", capabilities: [] })).toBe("Sam · Support · sam@example.test");
+  expect(link.personLabel({ id: "ming@example.test", name: "小明", capabilities: [] })).toBe("小明");
   const clients = tokens.map(token => {
     const cookie = cookieName + "=" + token;
     return (body?: object) => fetch(origin + "/api/company/exchanges", {
@@ -324,6 +336,10 @@ it("publishes selected MCP operations, resolves saved agents on startup and cons
   const link = connect();
   expect(link.savedAgents()).toMatchObject([{ name: "Archives", description: "Read records" }]);
   const agent = link.get("company-" + primary)!;
+  const partial = { reply: "Folder 10", excerpts: ["Folder 10"], missing: ["Review content", "Edit content"] };
+  expect(link.fieldHints("Review content in folder 10", agent, partial)).toEqual([{ name: "Reviewer", description: "Review content" }]);
+  expect(link.fieldHints("Folder 10", agent, partial)).toEqual([]);
+  expect(link.fieldHints("Review content", agent, { ...partial, excerpts: ["Review content: approved"] })).toEqual([]);
   const ask = () => link.query(agent, "READ-REQUEST", AbortSignal.timeout(15000));
   expect(await ask()).toMatchObject({ reply: "COMBINED", trace: [
     { agent: "Archives", depth: 1, event: "execute" },

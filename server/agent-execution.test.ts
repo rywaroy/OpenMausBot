@@ -16,6 +16,13 @@ it("preserves an authorized transformation of the input", () => {
   expect(resolveAgentDecision(text, ["Hello"], "host")).toMatchObject({ action: "reply", result: { reply: "Bonjour" } });
 });
 
+it("reports a search miss without echoing the claim or any other record", () => {
+  const text = '{"action":"no_match"}';
+  expect(resolveAgentDecision(text, [], "host")).toMatchObject({ result: { reply: expect.stringContaining("unverified") } });
+  const response = resolveAgentDecision(text, ["Reserved on Monday."], "host");
+  expect(response).toEqual({ action: "reply", result: { reply: "This lookup returned no match." } });
+});
+
 it("reports an empty lookup as unverified without exposing adjacent values", () => {
   const text = JSON.stringify({ action: "quote", excerpts: [] });
   const response = resolveAgentDecision(text, ["Reserved on Monday."], "host");

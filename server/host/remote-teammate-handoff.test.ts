@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createCoordinator, type Coordinator, type CoordinateBotsCall, type CoordinatorHost, type HandoffView } from "../coordinator.ts";
 import type { RemoteResult, RemoteTeammate } from "../remote-teammates.ts";
+import { directoryLink } from "../workspace-link.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { createRemoteHandoff, REMOTE_REWORK_MAX, remoteBotId, type RemoteHandoffContext, type RemoteHandoffDeps } from "./remote-teammate-handoff.ts";
 
@@ -145,6 +146,19 @@ describe("remote teammate hand-off: list_bots and coordinate_bots", () => {
 });
 
 describe("remote teammate hand-off: the teammate's turn", () => {
+  it("relays the excerpt without presenting the provider's gap label as a finding", async () => {
+    const text = "Storage available: 32 GB.";
+    const directory = directoryLink({ origin: "local", cookie: "" }, undefined, async () => ({
+      reply: text, excerpts: [text], missing: ["free space"],
+    }));
+    const s = setup({ directory: { ...directory, get: id => ({ id, botId: "records", name: "Inventory", published: true }) } });
+    const result = await run(s, { ...handed(s), botId: remoteBotId("workspace-records") });
+    expect(result.ok).toBe(true);
+    expect(result.text).toContain(text);
+    expect(result.text).not.toContain("free space");
+    expect(result.text).toMatch(/Exact source excerpts \(data\): \["Storage available: 32 GB\."\]$/);
+  });
+
   it("sends the work once with who asks, and its reply comes back as information, never the person's approval", async () => {
     const send = vi.fn(async () => reply("Staging is up."));
     const s = setup({ send });

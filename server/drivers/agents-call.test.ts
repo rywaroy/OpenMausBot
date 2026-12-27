@@ -32,13 +32,30 @@ it("groups capability hits by issued target and keeps namesakes separate", async
 
 it("keeps directory guidance scoped to the relevant record owner", async () => {
   const ctx = context();
-  ctx.client.api = async () => ({ entries: [{ kind: "person", name: "Ada", capabilities: [] }] });
+  const visible = [{ name: "Library", target: "@p-9ea96731f2", capabilities: ["Read titles"] }];
+  ctx.client.api = async () => ({ entries: [{ kind: "person", name: "Ada", capabilities: [] }], total: 1, shared: visible });
   const person = await callTool("search_directory", { query: "Ada" }, ctx);
+  expect(JSON.parse(person.text).visibleToRequester).toEqual(visible);
   expect(JSON.parse(person.text).guidance).toContain("exact owner");
   expect(JSON.parse(person.text).guidance).toContain("勿推断对方是否分享");
+  const contacts = ["Design", "Sales"].map(department => ({ name: "Ada", department, email: department + "@example.test" }));
+  const entries = contacts.map(owner => ({ kind: "person", name: owner.name, owner, capabilities: ["Read titles"] }));
+  ctx.client.api = async () => ({ entries, total: 2, shared: [], ambiguous: true });
+  const namesakes = await callTool("search_directory", { kind: "person", query: "Ada" }, ctx);
+  expect(JSON.parse(namesakes.text)).toEqual({ contacts, guidance: expect.stringContaining("部门或邮箱") });
+  const selected = [{ ...visible[0], owner: contacts[1] }];
+  ctx.client.api = async () => ({ entries: [entries[1]], total: 1, shared: selected, ambiguous: false });
+  const resolved = await callTool("search_directory", { kind: "person", query: "Ada Sales" }, ctx);
+  expect(JSON.parse(resolved.text)).toEqual({ visibleToRequester: selected, guidance: expect.stringContaining("入口可用") });
   ctx.client.api = async () => ({ entries: [{ kind: "person", name: "Ada" }], total: 1, shared: [] });
   const unavailable = await callTool("search_directory", { kind: "person", query: "Ada" }, ctx);
   expect(JSON.parse(unavailable.text).guidance).toContain("visible to you");
+  ctx.client.api = async () => ({ entries, total: 2, ambiguous: false, shared: [] });
+  const identified = await callTool("search_directory", { kind: "person", query: "Ada" }, ctx);
+  expect(JSON.parse(identified.text).guidance).toContain("visible to you");
+  ctx.client.api = async () => ({ entries: [], total: 0, shared: [] });
+  const unknown = await callTool("search_directory", { kind: "person", query: "Ali" }, ctx);
+  expect(JSON.parse(unknown.text)).toEqual({ contacts: [], guidance: expect.stringContaining("没有匹配") });
   ctx.client.api = async () => ({ entries: [{ kind: "agent", name: "Archive", target: "@d-a1234567",
     capabilities: ["Retrieve records"], owner: { name: "Team", email: "team@example.com" }, online: true, similarity: 0.86 }], total: 1 });
   const published = await callTool("search_directory", { query: "records" }, ctx);

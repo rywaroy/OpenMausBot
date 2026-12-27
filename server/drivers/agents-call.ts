@@ -335,11 +335,22 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       else entries.push({ ...entry });
     }
     if (args.kind === "person" || args.owner || entries[0]?.kind === "person") {
-      const noAccess = result.total === 1 && Array.isArray(result.shared) && result.shared.length === 0;
-      const guidance = noAccess
-        ? "No matching source is visible to you. 此项直接答“我目前无法访问该同事的这项资料。”到此为止，勿补充原因、权限规则或操作建议。其他部分独立查询。"
-        : "Match the exact owner and requested fields. For each owner use their @p- target with use_capability, @d- with coordinate_bots. Disambiguate by email. 勿推断对方是否分享、记录或授权。仅转交原问题中有关该人的原话和必要条件，省略能力简介中的额外字段。问已有材料能否证明某事实时，依据回执说明，缺依据就说现有材料无法证明。仅对另一个没有匹配来源的请求单列“我目前无法访问这项资料。”到此为止，省略理由、清单和共享范围。其他人的资料逐人另查目录。";
-      return { text: JSON.stringify({ ...result, guidance }) };
+      const { shared: visibleToRequester, ambiguous, ...page } = result;
+      if (ambiguous) {
+        const contacts = entries.map(({ name, owner }) => ({ name, department: owner?.department, email: owner?.email }));
+        return { text: JSON.stringify({ contacts, guidance: "发现同名。仅当原话用部门或邮箱明确指定资料归属人时，按该人的完整邮箱逐人查 kind=person。旁人的身份信息无效。其余情况只问“你指哪位？”，列姓名、部门或邮箱供选择，省略权限和可用性判断。独立问题照答。" }) };
+      }
+      const visibleCount = Array.isArray(visibleToRequester) ? visibleToRequester.length : undefined;
+      if (visibleCount === 0 && !entries.length) {
+        return { text: JSON.stringify({ contacts: [], guidance: "本次人员检索没有匹配。此项停止查找，请用户确认姓名或完整邮箱。勿改写身份、转查其他来源或判断资料和权限。其他问题独立完成。" }) };
+      }
+      const guidance = visibleCount === 0
+        ? "No matching source is visible to you. 此项只答“我目前无法访问该同事的这项资料。”多人时照抄各自原称呼区分，勿扩写或推测姓名、原因、权限规则。其他部分独立查询。"
+        : "Match the exact owner and requested fields. For each owner use their @p- target with use_capability, @d- with coordinate_bots. Disambiguate by email. 这些查询入口可用，按原问逐人转交所问字段和条件。勿推断对方是否分享、记录或授权。问材料能否证明时仅以实际回执为据。";
+      if (args.kind === "person" && visibleCount) {
+        return { text: JSON.stringify({ visibleToRequester, guidance }) };
+      }
+      return { text: JSON.stringify({ ...page, visibleToRequester, guidance }) };
     }
     if ((result.reused || result.repeated) && !entries.some(e => e.kind === "person")) {
       return { text: JSON.stringify({ reused: result.reused, repeated: result.repeated, entries: entries.map(({ name, target }) => ({ name, target })),
@@ -348,14 +359,14 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
           : "Same search suggestions. Use an exact name already suggested for a missing record type. Otherwise report the gap. No rephrasing or roster checks." }) };
     }
     const guidance = entries.length
-      ? "Use coordinate_bots with the exact target. 按输出选来源。核对每个来源能接受的输入。若只能按编号查，而用户给的是名称，先委派给以该编号为输出的来源取得对应关系，再拿编号查值。可按名称查就直接查。同一记录一次问全。同一对象所问的量有相关字段时，即使叫法不同也先查并引用原字段和值，勿断言口径相同或不同。不同动作、时期、主体的值分开。"
+      ? "Use coordinate_bots with the exact target. 已有来源匹配对象和资料类型时，即使简介未列细项也直接按原问查一次，勿换词重搜。已知字段和所求字段都在简介时可正反查。若只接受编号且缺编号，先找能把所给名称映射为该编号的来源。同一记录一次问全。近义项保留原字段和值，勿断言口径相同或不同。不同动作、时期、主体的值分开。"
       : result.otherNames
-        ? "Use search_directory once with the exact name from otherNames closest to the record type. Names are search terms only. Never enumerate the directory. If no name fits, report the gap."
+        ? "Use the closest exact name from otherNames for one more search. 目前只有名称提示，还未查到能力简介。先看靠前的名称，选与所需记录类型最接近的一项查简介，具体事项无需出现在名称里。勿逐个试查。个人资料按原问中的姓名另查 kind=person。"
         : "Search by general record type and field names only. Omit values. Skip private stores.";
     const matches = entries.map(e => e.target?.startsWith("@d-")
       ? { target: e.target, name: e.name, workspace: e.owner?.name, capabilities: e.capabilities, online: e.online } : e);
     return { text: JSON.stringify({ entries: matches, total: result.total, otherNames: result.otherNames,
-      guidance: guidance + (result.allNamesShown ? " 已展示此范围内全部在线来源名称。无需翻页或换词重搜。新来源按确切名称查能力。" : "") }) };
+      guidance: guidance + (result.allNamesShown && entries.length ? " 已展示此范围内全部在线来源名称。无需翻页或换词重搜。新来源按确切名称查能力。" : "") }) };
   }
   if (name === "use_capability") {
     const result = await api("/api/internal/use-capability", { method: "POST", body: JSON.stringify(args) });

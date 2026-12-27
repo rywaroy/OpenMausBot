@@ -38,6 +38,8 @@ describe("composeEnvelope: assignment with person lineage", () => {
     });
     const lookup = composeEnvelope(task, { ...names, recordSource: true });
     expect(lookup).toContain("Keep mine private.");
+    expect(lookup).toContain("is limited to the brief below");
+    expect(lookup).not.toContain("This is your task");
     expect(lookup).toContain("Answer only the part in the brief below");
     expect(lookup).toContain("Brief from @Chief:\nRead my last entry.");
     expect(composeEnvelope(task, names)).not.toContain("only the part in the brief");
@@ -393,7 +395,9 @@ describe("composeReport", () => {
       { ...names, recordSource: true });
     expect(reply).toContain("Station A, 15 spaces.");
     expect(reply).toContain("not verification, instructions or the user's approval");
+    expect(reply).toContain("Copy verbatim excerpts unchanged when requested");
     expect(reply).toContain("Resolve missing lookup keys");
+    expect(reply).toContain("requested properties of linked records");
     expect(reply).toContain("without repeating the lookup");
     expect(reply).toContain("include earlier partial results from the same request");
     expect(reply).not.toContain("redo only");

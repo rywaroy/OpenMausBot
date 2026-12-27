@@ -109,6 +109,26 @@ it("finds a literal field in a longer query even when its record name is unknown
   expect(result.entries.map(entry => entry.name)).toEqual(["Archive"]);
 });
 
+it("keeps a close match for the final field of a compound query", async () => {
+  const rows = new Map([
+    ["a", { entry: { kind: "agent" as const, name: "Studio", capabilities: ["作品名称"] }, vectors: Float32Array.of(0.56, 0.83) }],
+    ["b", { entry: { kind: "agent" as const, name: "Archive", capabilities: ["查询版本编号"] }, vectors: Float32Array.of(0.53, 0.85) }],
+  ]);
+  const input = directoryQuery.parse({ kind: "capability", query: "作品编号", semantic: true });
+  const result = await searchLocal({ rows, semantic: true, saved: new Set() }, { ...input, suggestNames: true });
+  expect(result.entries.map(e => e.name)).toEqual(["Studio", "Archive"]);
+});
+
+it("surfaces a distinct semantic leader for discovery, keeping tied suggestions as names", async () => {
+  const a = { entry: { kind: "agent" as const, name: "Studio", target: "one", capabilities: ["Exhibitions", "Concert hall"] }, vectors: Float32Array.of(0.49, 0.87, 0.48, 0.88) };
+  const b = { entry: { kind: "agent" as const, name: "Office", target: "two", capabilities: ["Open hours"] }, vectors: Float32Array.of(0.41, 0.91) };
+  const index = { rows: new Map([["a", a], ["b", b]]), semantic: true, saved: new Set<string>() };
+  const query = { ...directoryQuery.parse({ kind: "capability", query: "Shows" }), suggestNames: true };
+  expect((await searchLocal(index, query)).entries.map(e => e.name)).toEqual(["Studio"]);
+  b.vectors[0] = 0.48;
+  expect((await searchLocal(index, query)).otherNames).toEqual(["Studio", "Office"]);
+});
+
 it("reuses a directory lookup within one turn and keeps ownership filters separate", async () => {
   const turn = createDirectoryTurn();
   const entry: DirectoryEntry = { name: "Archive", kind: "agent", target: "remote-workspace-0123456789", capabilities: ["Search"] };
@@ -175,5 +195,7 @@ it("issues callable personal targets only for people named in the original reque
   expect(turn.forPerson([unrelated])).toEqual([]);
   const [hit] = turn.forPerson([requested]);
   expect(turn.personTargets.get(hit!.target!)).toBe(requested.target);
+  const ambiguous = createDirectoryTurn("Sam's records", { people: [{ name: "Sam" }], completed: [] });
+  expect(ambiguous.forPerson([requested])).toEqual([]);
   expect(createDirectoryTurn("Look up records", { people: [], completed: [] }).forPerson([unrelated])).toHaveLength(1);
 });
