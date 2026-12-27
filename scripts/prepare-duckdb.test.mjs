@@ -124,6 +124,24 @@ describe("staging from an install", () => {
     await expect(verifyDuckdbTree(tree, "linux", "x64", PIN, RESVG_PIN)).rejects.toThrow(/resvg-js-linux-x64-gnu/);
   });
 
+  it("ships the ONNX runtime and only the requested binding beside the directory model loader", async () => {
+    const { root, nodeModules } = flatInstall();
+    const manifest = path.join(root, "package.json");
+    const app = JSON.parse(fs.readFileSync(manifest, "utf8"));
+    app.dependencies["onnxruntime-node"] = "1.22.0";
+    fs.writeFileSync(manifest, JSON.stringify(app));
+    writePackage(path.join(nodeModules, "onnxruntime-common"), "onnxruntime-common", "1.22.0", { "dist/cjs/index.js": "common" }, "");
+    writePackage(path.join(nodeModules, "onnxruntime-node"), "onnxruntime-node", "1.22.0", {
+      "dist/index.js": "node",
+      "bin/napi-v6/linux/x64/onnxruntime_binding.node": "binding",
+      "bin/napi-v6/linux/x64/libonnxruntime.so.1": "lib",
+      "bin/napi-v6/linux/arm64/onnxruntime_binding.node": "other",
+    }, "");
+    const [tree] = await stageDuckdb({ root, targets: [{ platform: "linux", arch: "x64" }], sign: false, log: null });
+    const bin = path.join(tree, "node_modules", "onnxruntime-node", "bin", "napi-v6", "linux");
+    expect(fs.readdirSync(bin)).toEqual(["x64"]);
+  });
+
   it("stages Grok Build's SDK, the platform package the host lacks at its pin, and zod, when package.json pins the SDK", async () => {
     const { root, nodeModules } = flatInstall();
     const SDK_PIN = "6.6.6";

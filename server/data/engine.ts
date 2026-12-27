@@ -1,6 +1,6 @@
 // The binding loads on first use through a dynamic require so esbuild never bundles it (the packaged app ships no
 // node_modules). DuckDB's interrupt() is per connection, so each connection runs one statement at a time.
-import { existsSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -10,6 +10,8 @@ import { DATA_LIMITS, DATA_RESULTS_SCHEMA } from "../../shared/data-surface.ts";
 import { botFolder as defaultBotFolder } from "../bot-folder.ts";
 import { boxCpus } from "../box-cpus.ts";
 import { boxMemory, isSmallBox } from "../box-memory.ts";
+import { duckdbDirectory, nativeRequire } from "../native-modules.ts";
+export { duckdbDirectory, nativeRequire } from "../native-modules.ts";
 import { DATA_DIR } from "../config.ts";
 import { instanceSlots, InstanceBudget, type BudgetHolder } from "./instance-budget.ts";
 import { tableIdentifierParts } from "./identifiers.ts";
@@ -62,21 +64,6 @@ export interface DataEngineOptions {
   memoryBytes?: number;
   /** Tests: how long an opening waits for a busy instance on a full small box. */
   budgetWaitMs?: number;
-}
-
-/** Null means the server's own node_modules. */
-export function duckdbDirectory(env: NodeJS.ProcessEnv = process.env): string | null {
-  if (env.OMB_DUCKDB_DIR) return env.OMB_DUCKDB_DIR;
-  if (env.OMB_RESOURCES_PATH) {
-    const staged = join(env.OMB_RESOURCES_PATH, "duckdb");
-    if (existsSync(staged)) return staged;
-  }
-  return null;
-}
-
-/** createRequire resolves upwards from the anchor, so one inside <dir>/node_modules finds the staged @duckdb and @resvg first. */
-export function nativeRequire(directory: string | null = duckdbDirectory()): NodeJS.Require {
-  return createRequire(directory ? join(directory, "node_modules", "openmausbot-duckdb-anchor.js") : import.meta.url);
 }
 
 function loadBinding(directory: string | null): Binding {

@@ -61,6 +61,7 @@ writeFileSync(
         "@cursor/sdk": app.dependencies["@cursor/sdk"],
         "@duckdb/node-api": app.dependencies["@duckdb/node-api"],
         "@resvg/resvg-js": app.dependencies["@resvg/resvg-js"],
+        "onnxruntime-node": app.dependencies["onnxruntime-node"],
       },
       files: ["cli.js", "dist-server", "dist", "skills", "enterprise", "LICENSE", "README.md"],
       engines: { node: ">=24" },

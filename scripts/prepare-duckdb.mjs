@@ -22,6 +22,10 @@ const SCOPE = "@duckdb";
 export const DUCKDB_PACKAGES = ["node-api", "node-bindings"];
 export const LIBRARY_FILE = { darwin: "libduckdb.dylib", linux: "libduckdb.so", win32: "duckdb.dll" };
 
+export function pinnedOnnxVersion(root) {
+  return JSON.parse(readFileSync(join(root, "package.json"), "utf8")).dependencies["onnxruntime-node"];
+}
+
 /** The 1Password SDK and the core it requires, pinned together. */
 export const ONEPASSWORD_SCOPE = "@1password";
 export const ONEPASSWORD_PACKAGES = ["sdk", "sdk-core"];
@@ -193,9 +197,23 @@ function requireRegularFile(file) {
   if (!details.isFile() || details.isSymbolicLink()) throw new Error(`DuckDB resource must be a regular file: ${file}`);
 }
 
+function onnxBinaries(directory, platform, arch, version) {
+  const bin = join(directory, "node_modules", "onnxruntime-node", "bin", "napi-v6", platform, arch);
+  const library = { darwin: `libonnxruntime.${version}.dylib`, linux: "libonnxruntime.so.1", win32: "onnxruntime.dll" }[platform];
+  return [join(bin, "onnxruntime_binding.node"), join(bin, library)];
+}
+
 /** A staged or packaged tree is complete, pinned, and holds only this
  *  platform's and arch's native code. */
-export async function verifyDuckdbTree(directory, platform, arch, version, resvgVersion = null, onePasswordVersion = null, cursorSdkVersion = null, claudeSdkVersion = null) {
+export async function verifyDuckdbTree(directory, platform, arch, version, resvgVersion = null, onePasswordVersion = null, cursorSdkVersion = null, claudeSdkVersion = null, onnxVersion = null) {
+  if (onnxVersion) {
+    for (const name of ["onnxruntime-common", "onnxruntime-node"]) {
+      const module = join(directory, "node_modules", name);
+      if (packageVersion(module) !== onnxVersion) throw new Error(`${module} does not match the ONNX Runtime pin ${onnxVersion}`);
+      requireRegularFile(join(module, "dist", name === "onnxruntime-common" ? "cjs/index.js" : "index.js"));
+    }
+    for (const file of onnxBinaries(directory, platform, arch, onnxVersion)) requireRegularFile(file);
+  }
   if (cursorSdkVersion) verifyCursorSdkTree(directory, platform, arch, cursorSdkVersion);
   if (claudeSdkVersion) verifyClaudeSdkTree(directory, claudeSdkVersion);
   const scope = join(directory, "node_modules", SCOPE);
@@ -266,6 +284,7 @@ export async function stageDuckdb({
   const onePasswordVersion = pinnedOnePasswordVersion(root);
   const cursorSdkVersion = pinnedCursorSdkVersion(root);
   const claudeSdkVersion = pinnedClaudeSdkVersion(root);
+  const onnxVersion = pinnedOnnxVersion(root);
   const staged = [];
   for (const { platform, arch } of targets) {
     const destination = join(stage, `${platform}-${arch}`);
@@ -302,6 +321,17 @@ export async function stageDuckdb({
       if (!source) throw new Error(`${ONEPASSWORD_SCOPE}/${name} is not installed; run pnpm install`);
       cpSync(source, join(onePasswordScope, name), { recursive: true, dereference: true });
     }
+    if (onnxVersion) {
+      for (const name of ["onnxruntime-common", "onnxruntime-node"]) {
+        const source = installedPackage(nodeModules, name, "", ["onnxruntime-node"]);
+        if (!source) throw new Error(`${name} is not installed; run pnpm install`);
+        const files = ["package.json", "dist"];
+        if (name === "onnxruntime-node") files.push(join("bin", "napi-v6", platform, arch));
+        for (const file of files) {
+          cpSync(join(source, file), join(destination, "node_modules", name, file), { recursive: true });
+        }
+      }
+    }
     if (cursorSdkVersion) {
       const cursorScope = join(destination, "node_modules", CURSOR_SCOPE);
       mkdirSync(cursorScope, { recursive: true });
@@ -336,10 +366,13 @@ export async function stageDuckdb({
         // own or dlopen refuses it. electron-builder re-signs with the app's identity.
         if (sign) await run("/usr/bin/codesign", ["--force", "--sign", "-", path]);
       }
-      // resvg ships one single-arch binary per package; only the signature is ours to add.
-      if (sign) await run("/usr/bin/codesign", ["--force", "--sign", "-", join(resvgScope, resvgNative.name, resvgNative.binary)]);
+      if (sign) {
+        const files = [join(resvgScope, resvgNative.name, resvgNative.binary)];
+        if (onnxVersion) files.push(...onnxBinaries(destination, platform, arch, onnxVersion));
+        for (const path of files) await run("/usr/bin/codesign", ["--force", "--sign", "-", path]);
+      }
     }
-    await verifyDuckdbTree(destination, platform, arch, version, resvgVersion, onePasswordVersion, cursorSdkVersion, claudeSdkVersion);
+    await verifyDuckdbTree(destination, platform, arch, version, resvgVersion, onePasswordVersion, cursorSdkVersion, claudeSdkVersion, onnxVersion);
     staged.push(destination);
     log?.(`Staged DuckDB ${version} for ${platform}-${arch} at ${destination}`);
   }
