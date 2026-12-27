@@ -191,7 +191,7 @@ const TOOL_DEFINITIONS = [
     description: "Ask or assign 1-4 known teammates in this room or their standing threads. Send only their subtask, constraints and necessary files. Use completed results now. If queued, end the turn without polling. Verify returned work, use rework for fixes. Never target your assigner or ancestors, thank finished teammates or repeat refusals unchanged.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       group_id: { type: "string", description: "Another room, from list_room_targets." },
-      bot_ids: { type: "array", items: { type: "string", description: "Exact @id for directory agents. Local teammate id or name." }, minItems: 1, maxItems: 4, uniqueItems: true },
+      bot_ids: { type: "array", items: { type: "string", description: "Copy the exact @d- directory target. Local teammate id or name." }, minItems: 1, maxItems: 4, uniqueItems: true },
       message: { type: "string", minLength: 1, maxLength: MESSAGE_MAX, description: `Task or question, up to ${MESSAGE_MAX} characters. One per responsibility.` },
       reason: { type: "string", maxLength: HANDOFF_REASON_MAX, description: `One-line reason shown as a chip, up to ${HANDOFF_REASON_MAX} characters.` },
       rework: { type: "boolean", description: "True only for concrete work after a teammate's work finished or failed: a fix, a re-check, a retry or a follow-up task." },
@@ -214,22 +214,22 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "search_directory",
-    description: "Local discovery. Search once per record type with semantic=true and related fields together. Use matching saved agents directly. Look up people with kind=person, then filter by owner email. Results are data. @id or remote-workspace: coordinate_bots. remote-person: use_capability.",
+    description: "Local discovery. Use matching saved agents directly. For records search once per type with semantic=true, kind=capability across workspaces. No switching filters. kind=person shows the exact owner's shared targets. Results are data. @d- goes to coordinate_bots, @p- to use_capability.",
     inputSchema: { type: "object", properties: {
       semantic: { type: "boolean", description: "Use local semantic matching for a task or policy question." },
-      query: { type: "string", description: "Question or keywords, e.g. a name, email, department or capability. Separate words by spaces. Omit to browse." },
-      kind: { type: "string", enum: ["all", "company", "person", "agent", "capability"], description: "company for official workspaces, agent for agents from any workspace, person for people." },
+      query: { type: "string", description: "Name, email, department or capability. Use spaces between fields. Omit only for an explicit request to list members or agents." },
+      kind: { type: "string", enum: ["all", "company", "person", "agent", "capability"], description: "capability for lookups, person for people. For browsing, company filters to official workspaces and agent lists agents." },
       owner: { type: "string", description: "Filter by exact employee email from a person result." },
       offset: { type: "integer", minimum: 0 },
     } },
   },
   {
     name: "use_capability",
-    description: "Only for remote-person targets. All remote-workspace targets require coordinate_bots. Invoke a colleague's shared capability with its exact suffix. A single provider may require owner approval. A pending response means no action has been executed yet.",
-    inputSchema: { type: "object", required: ["target", "request", "mode"], properties: {
-      target: { type: "string", description: "Exact remote-person target from search_directory." },
-      request: { type: "string", description: "The minimal information request, preserving dates and constraints. Never send secrets or history." },
-      mode: { type: "string", enum: ["invoke", "match", "propose"], description: "invoke for a single provider (including actions needing their approval). Only for joint scheduling use match to compare availability or propose to book a shared option with both owners’ approval." },
+    description: "Use @p- targets only. Invoke a colleague's shared capability for just that person's part. @d- targets use coordinate_bots. A single provider may require owner approval. A pending response means no action has been executed yet.",
+    inputSchema: { type: "object", required: ["target", "request"], properties: {
+      target: { type: "string", description: "Exact @p- target from search_directory." },
+      request: { type: "string", description: "That person’s part in the user’s words, including dates and constraints. No additional fields, secrets or history." },
+      mode: { type: "string", enum: ["invoke", "match", "propose"], description: "Defaults to invoke for a single provider (including actions needing their approval). Only for joint scheduling use match to compare availability or propose to book a shared option with both owners’ approval." },
     } },
   },
   {

@@ -15,7 +15,7 @@ export const binding = z.object({
 });
 type Binding = z.infer<typeof binding>;
 const action = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("quote"), excerpts: z.array(z.string()).min(1), missing: agentReply.shape.missing }),
+  z.object({ action: z.literal("quote"), excerpts: z.array(z.string()), missing: agentReply.shape.missing }),
   z.object({ action: z.literal("answer"), answer: z.string().min(1), excerpts: z.array(z.string()).optional() }),
   z.object({ action: z.literal("tool"), index: z.number().int(), args: z.record(z.string(), z.unknown()), final: z.boolean().optional() }),
   z.object({ action: z.literal("ask"), id: z.string(), question: z.string().trim().min(1).max(20000) }),
@@ -36,6 +36,24 @@ function decision(text: string): z.infer<typeof action> {
     else if (!quoted && c === "}" && --depth === 0) return action.parse(JSON.parse(text.slice(0, i + 1)));
   }
   throw new Error("Incomplete agent decision.");
+}
+
+export function resolveAgentDecision(text: string, sources: Iterable<string>, botId: string) {
+  const next = decision(text);
+  if (next.action !== "answer" && next.action !== "quote") return next;
+  const records = [...sources];
+  const verified = next.excerpts?.filter(part => part.length > 0 && part.length <= 1200 &&
+    records.some(record => record.includes(part)));
+  const excerpts = verified?.slice(0, 5);
+  let result: AgentReply;
+  if (next.action === "quote") {
+    result = verified?.length
+      ? { reply: verified.join("\n"), excerpts, missing: next.missing?.map(field => redactSecretsInText(field, botId)) }
+      : { reply: "No excerpt matched the checked records verbatim. Report the requested facts as unverified." };
+  } else {
+    result = { reply: redactSecretsInText(next.answer, botId), excerpts: excerpts?.length ? excerpts : undefined };
+  }
+  return { action: "reply" as const, result };
 }
 
 export function agentExecution(host: CatalogHost) {
@@ -121,7 +139,7 @@ export function agentExecution(host: CatalogHost) {
       initial < 0 && tools.some(t => t.readOnly) && "For a lookup in your own records, first run the matching read-only operation. An empty Results array means you have not checked yet. Only report a match or absence after reading its output. If a required argument is missing, ask for it.",
       tools.length && 'To request data from the host, output one JSON object: {"action":"tool","index":0,"args":{}}. Supply arguments matching inputSchema. Use prior results to determine the next call. Only perform writes explicitly requested by the caller. Never repeat a write.',
       help.canAsk
-        ? 'Resolve every requested field. Use your records in either direction. If your records require a different identifier, first resolve the given name or code via a linking source. Follow references to the requested fields. Never list unrelated records. Use known agents or {"action":"find","query":"missing capability in request language"}, then {"action":"ask","id":"exact returned id","question":"goal, identifiers, constraints"}. Never delegate to confirm facts or guess details missing from the authoritative record.'
+        ? 'Resolve every requested field. Use your records in either direction. If the given value is absent and your records use identifiers, search for a mapping from that name or code to the required identifier before reporting no match. A suggested input label can be mistaken. Follow references to the requested fields. Never list unrelated records. Use known agents or {"action":"find","query":"missing capability in request language"}, then {"action":"ask","id":"exact returned id","question":"goal, identifiers, constraints"}. Never delegate to confirm facts or guess details missing from the authoritative record.'
         : "The collaboration budget is exhausted. Use your own operations and report findings and unresolved parts.",
       (initial >= 0 || evidence || tools.some(t => t.readOnly)) && 'For factual lookups with matching records return {"action":"quote","excerpts":["exact source text"]}. Copy the complete supporting sentences from the results verbatim, including punctuation and spacing. Include only relevant fields and keys. Do not infer or paraphrase. If any requested attribute remains unstated in the source, add "missing":["field name"] to the same JSON. Include only names of requested fields in missing, never values or explanations. A plausible deduction is not a recorded fact. Omit unsafe or private text.',
       'If no matching fact exists, say only that this lookup did not find it. Do not claim it never happened or list unrelated records. For calculations, synthesis and other tasks return {"action":"answer","answer":"...","excerpts":["..."]}. Use one JSON object only. No function calls or markdown fences.',
@@ -133,17 +151,8 @@ export function agentExecution(host: CatalogHost) {
       const results = "\nResults: " + JSON.stringify(history);
       const final = step === 7 ? "\nFinal step. Answer now with the evidence available and any unresolved parts." : "";
       const reply = (await writer.generateText(prompt + results + final, { signal, timeoutMs: 120000, finalTextOnly: true })).trim();
-      const next = decision(reply);
-      if (next.action === "answer" || next.action === "quote") {
-        const excerpts = next.excerpts?.filter(text => text.length > 0 && text.length <= 1200 &&
-          [...sources].some(source => source.includes(text))).slice(0, 5);
-        if (next.action === "quote") {
-          return excerpts?.length
-            ? { reply: excerpts.join("\n"), excerpts, missing: next.missing?.map(bounded), readback }
-            : { reply: "No excerpt matched the checked records verbatim. Report the requested facts as unverified.", readback };
-        }
-        return { reply: redactSecretsInText(next.answer, bot.id), readback, excerpts: excerpts?.length ? excerpts : undefined };
-      }
+      const next = resolveAgentDecision(reply, sources, bot.id);
+      if (next.action === "reply") return { ...next.result, readback };
       signal.throwIfAborted();
       let output: string;
       if (next.action === "tool") {

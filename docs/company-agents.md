@@ -24,7 +24,8 @@ requests. Each provider runs its own model, Skills and MCP tools.
    `search_directory` returns up to six candidates. Use `coordinate_bots`
    with the exact target returned for a published agent. Saved agents,
    local agents marked as private and search results share short targets
-   such as `@d-12345678` for this turn.
+   such as `@d-12345678` for this turn. The host also recognises
+   `d-12345678` when the same alias was issued in this turn.
    If two targets share a prefix, the second keeps its full ID. Each provider can discover
    other providers and delegate dependencies, including back to a different
    published agent in the original workspace.
@@ -69,12 +70,42 @@ can receive a result in the same turn. After ten seconds the assignment
 continues in the background and its result resumes the caller.
 
 For a colleague’s privately shared data, the default assistant uses
-`use_capability` with an exact `remote-person-` target. A
-specialist target limits selection to that agent on the provider’s device.
-The target checks the authenticated reader, chooses an authorized private
-specialist, extracts arguments from the MCP schema and runs the authorized
-tools. The specialist answers from the result. Neither the target's chat
-history nor private assistant IDs are sent to the caller.
+`use_capability` with the exact `@p-` target from the current directory
+lookup. Each shared agent or direct capability gets its own short ID.
+A lookup for a second person keeps the first person's targets available
+in the same turn. After a named lookup, only the named results can be
+used for personal calls. The host expands each ID to the full target,
+including the agent or capability suffix, before contacting the owner.
+Use `coordinate_bots` for published `@d-` results.
+
+When a direct owner request names directory members, the host issues
+personal targets for the matched members only. A person search can
+include the full name or email followed by a field. The local index
+matches the extra words against the member's identity and the names and
+descriptions of agents visible to the caller. Search each person separately
+and use email or department to resolve a shared name.
+
+The provider still checks the authenticated caller against the share.
+If a slower assignment resumes the same request, the caller receives
+the earlier personal results with the owner and question for each one.
+A new request starts with an empty list. Local private lookups omit
+recent work summaries from other tasks and use the assigned question
+within the original owner's constraints.
+For these lookups, quote just the requested values with any units and
+conditions needed to interpret them. Include the full sentence when
+the user asks for it.
+
+A specialist target limits selection to that agent on the provider’s device.
+For a single-provider request (the default), the target checks the
+authenticated reader. If the selected specialist has just one visible
+capability and it requires no approval, the provider can skip the model
+selection step. It still checks tool permissions and signatures and
+extracts arguments from the MCP schema before invoking the tool. A
+read-only MCP tool with an explicit empty set of input fields can run
+without asking the model to construct arguments. The specialist
+answers from the result. If the directory has no matching shared
+capability, the caller can report its own lack of access. Neither the
+target's chat history nor private assistant IDs are sent to the caller.
 
 - `invoke` requests a capability from one owner. Other employees see only submitted
   reports and free slots when those capabilities are shared with them.
@@ -115,7 +146,9 @@ The server checks access again when an agent is called.
 For a direct message to the default personal assistant, the local index
 can suggest one unsaved provider by name. A word in the provider's name
 and a different word in its first capability must appear in the request.
-Only a unique top match among available providers gets a hint. A mention
+Only a unique top match among available providers gets a hint. The hint
+includes the words that matched, so the assistant can look up other
+parts of the question separately. A mention
 of another directory member takes precedence. This step uses local word
 segmentation and requires no model call. The assistant decides whether
 to search for that provider and check its published capabilities.
@@ -126,6 +159,14 @@ Exact names, people-only searches and browsing skip query embedding. The CPU
 model loads on first use. Directory sync sends versions and keys. The chosen
 Personal Agent model still processes your message, and the selected provider
 receives the delegated task.
+
+When an agent search returns fewer than six matches, the first page can
+include additional names as search terms. With local embeddings these
+are ordered by the best similarity across each provider's capabilities.
+Up to 24 names can be shown together. For larger lists, semantic search
+suggests at most one page of names. Each suggestion appears once per
+turn. A suggested name still needs a lookup to obtain the target and
+check what fields it covers.
 
 Click the star beside a published agent in **Discover** to save it under
 **Saved** (已加入) for this directory session. The locally stored ID, name,
@@ -365,17 +406,34 @@ The `POST /api/directory/agents` endpoint returns a `trace` of executed services
 matches with their depth alongside `reply`. The trace omits questions,
 MCP arguments and document contents.
 
-A provider can return exact excerpts for factual lookups. The host keeps
-up to five excerpts of up to 1,200 characters each, matched verbatim against
-redacted read results or excerpts supplied by the next provider. A summary
-from another agent cannot be cited on its own. A provider can also label
+For a shared record lookup, two distinct lines may each contain a different
+pair of adjacent letters or digits from the question that occurs on that
+line alone. In this case the provider asks the model to return each
+subject's name as a separate excerpt before its values. This formatting
+hint leaves the choice of records and fields to the provider. Every
+excerpt, including the subject name, must match the source verbatim.
+
+For factual lookups the host checks each proposed excerpt of up to
+1,200 characters against redacted read results or verbatim excerpts
+supplied by the next provider. The reply contains all matching passages.
+The published response also carries up to five as structured citations.
+A summary from another agent cannot be cited on its own. A provider can also label
 requested fields missing from those records in the optional `missing`
 array. Those labels travel separately from the verbatim excerpts. For
 calculations and synthesis, the agent can return an answer alongside
 supporting excerpts.
-The caller uses identifiers from one record to find related records and
-checks each requested field against its own source. Matching text alone
-does not establish that it describes the requested person or field.
+
+For a shared personal lookup the owner’s agent checks each proposed
+excerpt against the redacted tool results from that request. An empty
+list or a list with no exact matches leaves the facts unverified.
+The owner identifies whose records were searched. Authorship needs
+separate evidence.
+
+For each requested field, check the person, record and conditions it
+refers to. Use identifiers from one record to look up related records.
+If the matching source leaves a field unspecified, report the gap and
+finish the other parts. When replies arrive separately, combine them in
+the final answer to the original request.
 
 Existing file-based services can use a fixed read-only lookup. Example
 `company-services.json` with placeholder IDs:

@@ -27,7 +27,10 @@ export function directoryHint(rows: Iterable<{ entry: DirectoryEntry }>, saved: 
     candidate = score > best && subject && fields ? entry : undefined;
     best = score;
   }
-  if (candidate && !saved.has(candidate.target!)) return candidate.name;
+  if (candidate && !saved.has(candidate.target!)) {
+    const profile = normalize(candidate.name + " " + candidate.capabilities[0]);
+    return { name: candidate.name, matched: [...terms].filter(word => profile.includes(word)) };
+  }
 }
 
 function includesKind(entry: DirectoryEntry, kind: DirectoryQuery["kind"]) {
@@ -40,15 +43,22 @@ function includesKind(entry: DirectoryEntry, kind: DirectoryQuery["kind"]) {
 function lexicalMatches(entries: DirectoryEntry[], input: DirectoryQuery) {
   const { query, kind, owner } = input;
   const words = normalize(query).split(/\s+/).filter(Boolean);
+  const personQuery = kind === "person" && words.length > 1 ? ` ${words.join(" ")} ` : "";
   const matches: { entry: DirectoryEntry; score: number }[] = [];
   for (const row of entries) {
     if (owner && row.owner?.email !== owner) continue;
     if (!includesKind(row, kind)) continue;
     const name = normalize(row.name);
     const identity = row.owner ? normalize([row.owner.name, row.owner.email, row.owner.department].join(" ")) : "";
+    const email = row.owner?.email;
+    let shared = "";
+    if (email && personQuery && (personQuery.includes(` ${name} `) || words.includes(email))) {
+      shared = normalize(entries.filter(e => e.kind === "agent" && e.owner?.email === email)
+        .flatMap(e => [e.name, ...e.capabilities]).join(" "));
+    }
     const groups = kind === "capability" ? row.capabilities.map(c => [c]) : [row.capabilities];
     for (const capabilities of groups) {
-      const description = row.kind === "person" ? "" : normalize(capabilities.join(" "));
+      const description = row.kind === "person" ? shared : normalize(capabilities.join(" "));
       const ownerName = row.owner ? normalize(row.owner.name) : "";
       let score = 0;
       for (const word of words) {
@@ -81,7 +91,7 @@ export async function searchLocal(index: {
   rows: Map<string, { entry: DirectoryEntry; vectors: Float32Array }>;
   saved: Set<string>;
   semantic: boolean;
-}, input: DirectoryQuery & { suggestNames?: boolean }): Promise<DirectoryPage & { otherNames?: string[] }> {
+}, input: DirectoryQuery & { suggestNames?: boolean }): Promise<DirectoryPage & { otherNames?: string[]; allNamesShown?: boolean }> {
   const rows = [...index.rows.values()].filter(({ entry }) => !input.savedOnly || (entry.target && index.saved.has(entry.target)));
   const keyword = lexicalMatches(rows.map(r => r.entry), input);
   const exact = keyword.some(({ entry }) => normalize(entry.name) === normalize(input.query) || entry.owner?.email === input.query);
@@ -103,6 +113,7 @@ export async function searchLocal(index: {
     const exactName = normalize(entry.name) === normalize(input.query) || entry.owner?.email === input.query;
     add(entry, !input.query ? 0 : exactName ? 2 : 0.55 + score * 0.065);
   }
+  const nameScores = new Map<string, number>();
   if (semantic) {
     const query = await embed(input.query);
     const terms = normalize(input.query).split(/\s+/).filter(Boolean);
@@ -119,7 +130,10 @@ export async function searchLocal(index: {
             add({ ...entry, capabilities: [entry.capabilities[i / dimension]!] }, 0.55 + 0.1 * hits.length / terms.length);
           }
         }
-        if (score < 0.55) continue;
+        if (score < 0.55) {
+          if (input.suggestNames) nameScores.set(entry.name, Math.max(score, nameScores.get(entry.name) ?? -1));
+          continue;
+        }
         add({ ...entry, capabilities: [entry.capabilities[i / dimension]!] }, score, Number(score.toFixed(3)));
       }
     }
@@ -132,7 +146,11 @@ export async function searchLocal(index: {
     const names = new Set(rows.flatMap(({ entry }) =>
       entry.target && entry.online !== false && includesKind(entry, input.kind) ? [entry.name] : []));
     for (const match of entries) names.delete(match.name);
-    if (names.size && names.size <= 24) return { ...page, otherNames: [...names] };
+    if (names.size && (semantic || names.size <= 24)) {
+      const otherNames = [...names];
+      if (semantic) otherNames.sort((a, b) => (nameScores.get(b) ?? -1) - (nameScores.get(a) ?? -1));
+      return { ...page, otherNames: names.size <= 24 ? otherNames : otherNames.slice(0, input.limit), allNamesShown: names.size <= 24 };
+    }
   }
   return page;
 }

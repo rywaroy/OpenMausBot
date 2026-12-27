@@ -313,6 +313,7 @@ export interface Owner {
 /** Display names the envelope needs. The host owns names; the runtime
  * owns ids. */
 export interface EnvelopeNames {
+  recordSource?: boolean;
   requester: string;
   assignee: string;
   /** The person the work is for, when the origin is a person. */

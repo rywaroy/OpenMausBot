@@ -64,7 +64,7 @@ it("discovers a published service, returns a private lookup to the Personal Agen
         expectError: true, capture: { split: "(Nothing was sent)" } },
       { tool: "search_directory", arguments: { kind: "person", query: "Robin" } },
       { arguments: { bot_ids: [other.id], message: "Check my own records instead" }, expectError: true, capture: { denied: "(another person)" } },
-      { ...steps[1], arguments: { bot_ids: ["@d-" + bot.id.slice(0, 8)], message: question } },
+      { ...steps[1], arguments: { bot_ids: ["d-" + bot.id.slice(0, 8)], message: question } },
     ], reply: "Owner received {{result}}, blocked substitute for {{denied}}, {{cached}}, {{scope}}" }, {
       key: "both", match: ["MIXED-JOB"], steps: [
         { tool: "search_directory", arguments: { kind: "person", query: "Robin" } },
@@ -150,8 +150,8 @@ it("restricts published capabilities and requires two distinct owner approvals",
   const cookieName = sessionCookieName(Number(new URL(origin).port), loadEnvironmentId(dataDir));
   const link = connectWorkspace({ origin, cookie: cookieName + "=" + tokens[0], people: true });
   await link.sync();
-  expect(link.mentionedPeople("小明的记录")).toEqual(["小明"]);
-  expect(link.mentionedPeople("For SAM@example.test")).toEqual(["Sam"]);
+  expect(link.mentionedPeople("小明的记录")).toEqual([{ name: "小明", email: "ming@example.test" }]);
+  expect(link.mentionedPeople("For SAM@example.test")).toEqual([{ name: "Sam", email: "sam@example.test" }]);
   expect(link.mentionedPeople("我的记录")).toEqual([]);
   const clients = tokens.map(token => {
     const cookie = cookieName + "=" + token;

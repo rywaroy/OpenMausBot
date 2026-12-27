@@ -8,7 +8,11 @@ import { PASS, type RouteHandler } from "./routes/pass.ts";
 const id = z.string().uuid();
 const text = z.string().trim().min(1).max(2000);
 const mode = z.enum(["read", "match", "propose"]);
-export const invocation = z.object({ target: z.string().startsWith("remote-person-"), request: text, mode: mode.or(z.literal("invoke")).transform(value => value === "invoke" ? "read" as const : value) });
+export const invocation = z.object({
+  target: z.string().min(1),
+  request: text,
+  mode: mode.or(z.literal("invoke")).default("invoke").transform(value => value === "invoke" ? "read" as const : value),
+});
 const option = z.object({ key: text, label: text });
 const offer = z.object({ tool: text, args: z.record(z.string(), z.unknown()), options: z.array(option).min(1).max(64) });
 const source = z.string().regex(/^[a-f0-9]{24}$/);

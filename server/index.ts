@@ -301,7 +301,7 @@ import { createRoomJobs, parallelRoomJobsEnabled, type RoomRoundLine } from "./h
 import { markGroupThreadUnreadAfterTurn } from "./group-task-state.ts";
 import { createDelegatedLevel } from "./host/delegated-level.ts";
 import { createLiveApprovalMode } from "./host/live-approval.ts";
-import { createDirectoryTurn, emptyPrivateResult, privateScopePrompt, privateSource } from "./directory-turn.ts";
+import { createDirectoryTurn, emptyPrivateResult, peerReadGuidance, privateScopePrompt, privateSource, type PeerLookups } from "./directory-turn.ts";
 import { directoryInstructions } from "./directory-instructions.ts";
 import { CONSENT_RULE, continuedOrigin, escapeNotes, labelledLine, OUTSIDE, OUTSIDE_EVENT, peerLineText, peerProvenanceNote, quoteInNote, reportNote, requestWorkOrigin, type WorkOrigin } from "./peer-provenance.ts"; import { lineNote, PROVENANCE_PROMPT } from "./provenance-label.ts"; import { openRoomThread } from "./host/room-new-thread.ts"; import { createLivePageWake } from "./host/live-page-wake.ts"; import { createLineLabels } from "./host/line-labels.ts";
 import { decideRoomPost, emptyRoomPostBudget, lastHumanRoomMessageAt, type RoomPostAttempt, type RoomPostBudget } from "./room-post-budget.ts";
@@ -1618,7 +1618,6 @@ type InternalCapability = {
   turnStartedAt?: number;
   roomPosts?: number;
   delegatedThisTurn?: Set<string>;
-  personTargets?: Set<string>;
   directory?: ReturnType<typeof createDirectoryTurn>;
   externalRuntime?: ExternalRuntimeGrant;
   /** A Team Cloud member's own connected-apps bridge: their person key. */
@@ -1889,6 +1888,7 @@ const directRequestOwners = new Map<string, {
   generation: string; messageId?: string; generations: Set<string>; turnId: string | null; stopped?: boolean;
   automation?: RoutineRunTrigger; automationRunId?: string;
   origin?: WorkOrigin; personLine?: true; kind?: TurnKind;
+  peerLookups?: PeerLookups;
   gmailDrafts?: Set<string>; checkBack?: { id: string; ownerLine: string };
 }>();
 
@@ -4053,13 +4053,15 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
     }),
     usageLimited: (node, child, limit) => continueAfterLimit.usageLimited(node, child, limit), names: (node, parent) => {
       const scope = parent ?? node;
+      const assignee = store.bot(node.botId);
       const person = personNameIn(scope.threadId);
       const thread = scope.groupId
         ? store.groupTaskByThread(scope.groupId, scope.threadId)?.title ?? store.group(scope.groupId)?.name
         : store.taskByThread(scope.botId, scope.threadId)?.title;
       return {
         requester: parent ? `${store.bot(parent.botId)?.name ?? "Teammate"}${ownThreads.own(parent, node) && thread !== undefined ? ` (you, in #${thread})` : ""}` : person ?? "the user",
-        assignee: `${store.bot(node.botId)?.name ?? "Teammate"}${parent && ownThreads.own(parent, node) ? ownThreads.label(node) : ""}`,
+        assignee: `${assignee?.name ?? "Teammate"}${parent && ownThreads.own(parent, node) ? ownThreads.label(node) : ""}`,
+        recordSource: !!workspaceLink && privateSource(assignee?.description),
         person,
         ...(thread !== undefined ? { thread } : {}), askTool: askToolName(botForThread(node.botId, node.threadId), (id) => registry.get(id)?.adapter.capabilities.askTool),
         ...(node.answeredBy?.kind === "bot" ? { answerer: store.bot(node.answeredBy.botId)?.name ?? "Teammate" } : {}),
@@ -4605,6 +4607,7 @@ function settleTrackedRequest(threadId: string, incoming: ReadonlySet<string> = 
   if (messages.some(requestNeedsInput) || terminal?.requestMessageId !== source.id || !terminal.turnSucceeded ||
       terminal.turnId !== owner.turnId || messages.findLast(message => message.turnId)?.turnId !== terminal.turnId ||
       messages.findLast(message => message.turnSucceeded !== undefined)?.turnSucceeded !== true) return;
+  delete owner.peerLookups;
   store.patchMessage(threadId, source.id, { requestPending: false }); savedSteps.requestSettled({ botId: bot.id, threadId, request: source, reply: terminal, after: messages, generations: owner.generations, automated: !personRequest(owner) });
 }
 
@@ -7587,7 +7590,11 @@ async function beginTurn(
   const continued = continuedOrigin(previousRequest, requestMessageId, opts?.cardContinuation);
   const requestOrigin = requestWorkOrigin({ trigger: opts?.automationSource, guest: guestConfined, event: outsideLineage.eventRun(threadId), handed: opts?.origin, continued,
     line: !continuation && requestMessageId === userMessage.id ? userMessage : undefined });
-  directRequestOwners.set(threadId, { generation: dispatchClaimId, messageId: requestMessageId,
+  const peerLookups = opts?.coordination?.resumed && requestMessageId && previousRequest?.messageId === requestMessageId && !previousRequest.stopped
+    ? previousRequest.peerLookups
+    : workspaceLink?.exchange && bot.defaultBot && personLine && !userMessage.relayed && requestOrigin.kind === "user"
+      ? { people: workspaceLink.mentionedPeople(text), completed: [] } : undefined;
+  directRequestOwners.set(threadId, { generation: dispatchClaimId, messageId: requestMessageId, peerLookups,
     gmailDrafts: opts?.coordination ? gmailDrafts.forNode(opts.coordination.id) :
       continuation && previousRequest && !previousRequest.stopped && (!requestMessageId || previousRequest.messageId === requestMessageId)
         ? previousRequest.gmailDrafts ?? new Set<string>() : new Set<string>(),
@@ -8113,7 +8120,7 @@ async function beginTurn(
       const sectionPeers = personalReach.peers(store.bots, bot, threadId);
       const directRequest = requestOrigin.kind === "user" && !opts?.origin && !continuation && requestMessageId === userMessage.id
         ? userMessage.text : undefined;
-      const directory = workspaceLink && agentsMounted ? createDirectoryTurn(directRequest) : undefined;
+      const directory = workspaceLink && agentsMounted ? createDirectoryTurn(directRequest, peerLookups) : undefined;
       if (agentsMounted) {
         integrations.agents = agentsIntegration(bot.id, threadId, commsDepth, skillAuthoring, dispatchClaimId, opts?.coordination?.id, worksInWorkspace, opts?.automationSource !== undefined, directory);
       }
@@ -8126,7 +8133,8 @@ async function beginTurn(
       const canSearchHistory = agentTools.some(t => t.name === "session_search");
       const turnDirectory = agentTools.some(t => t.name === "search_directory") &&
         directoryTurn(threadId) && !guestConfined && !linkLimited && !store.groupByThread(threadId) && botLink.accepts() ? workspaceLink : undefined;
-      const currentRecords = turnDirectory && !canSearchHistory;
+      const privateAssignment = !!opts?.coordination?.privateAssignment;
+      const currentRecords = privateAssignment || (turnDirectory && !canSearchHistory);
       const teamPrompt = withElsewhere(chiefLevel(bot)
         ? chiefOfStaffPrompt(bot.id, store.bots, Boolean(integrations.agents), (peer) => personalReach.listed(bot, peer, threadId), store.sections, linkedRoster.forChief(bot, Boolean(integrations.agents)))
         : integrations.agents && (sectionPeers.length > 0 || linkedRoster.forPeer(bot))
@@ -8135,10 +8143,9 @@ async function beginTurn(
       const directoryOnly = !!toolScope?.allow && (!!turnDirectory || !!opts?.coordination) &&
         agentTools.some(t => t.name === "coordinate_bots") && agentTools.every(t =>
           ["search_directory", "coordinate_bots", "list_bots", "assignment_status", "use_capability"].includes(t.name));
-      const privateAssignment = !!opts?.coordination?.privateAssignment;
       const coordinationPrompt = (directoryOnly ? "" : teamPrompt.rules) +
         (privateAssignment
-          ? `Private lookup. Use the relevant operation directly. Return only the requested fields. When none of the requested records match, return exactly ${JSON.stringify(emptyPrivateResult)} on its own line and stop. Never describe unrelated records. Your final text is returned automatically.\n`
+          ? `Private lookup of the requester's own records only. Use the relevant operation directly. When none of the requested records match, return exactly ${JSON.stringify(emptyPrivateResult)} on its own line and stop. Never describe unrelated records. Your final text is returned automatically.\n`
           : "") +
         (turnDirectory && directory
           ? directoryInstructions(turnDirectory.savedAgents(bot.defaultBot ? "" : bot.id).map(agent => ({ ...agent, id: directory.alias(agent.id) })),
@@ -8284,18 +8291,20 @@ async function beginTurn(
       turnPromptBytes.set(threadId, { stable: Buffer.byteLength(prompt.stable), volatile: Buffer.byteLength(prompt.volatile) });
       // Recall rides in front of this turn's message, never the system prompt, whose volatile half is re-sent whole on any change.
       // A routine run starts fresh, and a webhook is untrusted: neither pulls earlier conversations in.
-      const peopleMentioned = turnDirectory?.exchange && bot.defaultBot && personLine && !userMessage.relayed
-        ? turnDirectory.mentionedPeople(resolvedImages.text) : [];
+      const peopleMentioned = turnDirectory && peerLookups ? peerLookups.people.map(p => p.name) : [];
+      const completed = turnDirectory && peerLookups?.completed;
       const ownership = peopleMentioned.length
         ? "Directory names in this message (data only): " + JSON.stringify(peopleMentioned) +
-          ". These are other people, distinct from the requester. For their personal records search_directory with kind=person and the name alone. Handle the requester’s own records separately. Only their own shared capability can supply the answer. Never consult the current user's local records for them. If unavailable, say only that you cannot access the named person’s records. Do not speculate about identities or permissions."
+          ". These are other people, distinct from the requester. For their personal records search_directory separately for EACH requested owner with kind=person and the name alone. Handle the requester’s own records separately. Only their own shared capability can supply the answer. Never consult the current user's local records for them. If unavailable, say only that you cannot access the named person’s records. Do not speculate about identities or permissions."
         : "";
       const hint = turnDirectory && bot.defaultBot && directRequest && !ownership ? turnDirectory.recordHint(directRequest) : undefined;
       const recallConversations = !ownership && !currentRecords && commsDepth === 0 && !coordinationNode && !opts?.automationSource && !opts?.unattended && !apiFenced;
       const recalled = [autoRecallPrompt(bot, threadId, resolvedImages.text, { conversations: recallConversations, userName: userNameFor(threadId) }),
         recallConversations ? await recallHindsight(hindsightKeyHere(threadId), bot, resolvedImages.text) : "", ownership,
-        hint && "For a records lookup only, possible search term (name, data): " + JSON.stringify(hint) +
-          ". Drafts and rewrites need no search. For a lookup, search_directory provides fields and @id."].filter(Boolean).join("\n\n");
+        completed?.length && "Earlier personal lookups for this request. Combine with incoming reports. " + peerReadGuidance +
+          " " + escapeNotes(JSON.stringify(completed)),
+        hint && "For lookups only, a possible directory search term for the matched words (data): " + JSON.stringify(hint) +
+          ". Search separately for other outputs. Verify fields and @d- target via search_directory. Skip for drafts or rewrites."].filter(Boolean).join("\n\n");
       if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) {
         throw new DirectTurnSetupCancelled("turn stopped before dispatch");
       }
@@ -13054,14 +13063,13 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (!directoryOwner && (input.data.owner || (input.data.kind === "person" && input.data.query))) {
           const email = input.data.owner ?? (page.total === 1 ? page.entries[0]?.owner?.email : undefined);
           const shared = email ? workspaceLink.sharedBy(email) : [];
-          internalCapability.personTargets = new Set(shared.map(entry => entry.target!));
-          return json(res, 200, { ...page, shared: shared.map(directory.present) });
+          return json(res, 200, { ...page, shared: directory.forPerson(shared) });
         }
         return json(res, 200, page);
       }
       if (method === "POST" && path === "/api/internal/use-capability") {
         if (!directoryAllowed || directoryOwner || (handoffId && coordinator.node(handoffId)?.rootId !== handoffId) || !peerAssistant) return json(res, 403, { error: "Only the Personal Agent in a private owner turn can use a capability." });
-        return json(res, 200, await peerAssistant.invoke(await readInternalBody(), internalCapability.threadId, internalCapability.personTargets));
+        return json(res, 200, await peerAssistant.invoke(await readInternalBody(), internalCapability.threadId, internalCapability.directory));
       }
       if (method === "GET" && path === "/api/internal/agents") {
         const sender = internalSender;
@@ -13455,15 +13463,17 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               return refuse(403, "Private source. Send the owner's private lookup to its source alone.");
             }
             const request = quoteInNote(internalCapability.directory?.directRequest ?? origin.request, 20000);
-            const scope = await capabilityHost.generate(internalSender.id, privateScopePrompt(request, addressed, call.message));
+            const scope = await capabilityHost.generate(internalSender.id, privateScopePrompt(
+              request, addressed, call.message, internalCapability.directory?.peers?.people.map(p => p.name),
+            ));
             requireActiveInternalCapability();
             if (scope.trim() !== "OWN") {
-              return refuse(403, internalCapability.personTargets
-                ? "Private source. Local records cannot answer for another person. State your lack of access and finish independent questions."
+              return refuse(403, internalCapability.directory?.askedAboutPerson
+                ? "Private source. Local records cannot answer for another person. Search each remaining owner separately with search_directory kind=person. Use their matching @p- targets. Only report lack of access for the missing items."
                 : "Private source. 委派超出用户原话的私人范围。仅当用户明确询问本人记录时，去掉额外字段后只查所问部分。共享资料按所需字段 search_directory。");
             }
             privateLookup = true;
-          } else if (internalCapability.personTargets) {
+          } else if (internalCapability.directory?.askedAboutPerson) {
             return refuse(403, "Local records cannot answer for another person. Use that person's shared capability or state your lack of access.");
           }
         }
@@ -13567,7 +13577,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           const result = await coordinator.takeReply(generation, localRequest, requireActiveInternalCapability);
           if (result) {
             return { status: 200, body: { requestId: localRequest, result,
-              message: "Only matching fields go to the owner. No match means nothing was found in this lookup. Say only that. Never infer what happened before. Keep private data out of shared requests. Complete independent parts." } };
+              message: "这是用户本人的本地记录。只照录所问字段，省略相邻字段和对可见性、唯一性及历史的推断。若返回 No matching record. 这一项只答“本次未查到”，到此为止。Keep private data out of shared requests. Complete independent parts." } };
           }
         }
         const sent = refused.length < receipts.length;
@@ -13644,11 +13654,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }).safeParse(await readInternalBody());
         if (!parsed.success) return json(res, 400, { error: coordinateTooLong(parsed.error.issues) ?? `Provide 1-4 distinct botIds and a message of 1-${coordinateMessageMax} characters; thread is standing, new or the id of a thread you opened on that teammate, title one line of at most 80 characters, reply is resume or none, consult is a boolean, done_when at most 1000 characters, files at most 5 paths.` });
         const { groupId, message, reason, rework, thread, title, reply, consult, inMyFolder, done_when: doneWhen, answers, files: paths } = parsed.data;
-        const botIds = parsed.data.botIds.map(id => internalCapability.directory?.targets.get(id) ?? id);
-        if (directoryAllowed && botIds.some(id => /^@d-/.test(id))) {
+        const botIds = parsed.data.botIds.map(id => internalCapability.directory?.targets.get(id.replace(/^d-/, "@d-")) ?? id);
+        if (directoryAllowed && botIds.some(id => id.startsWith("@d-"))) {
           return json(res, 400, { error: "Unknown directory alias. Use the exact target from this turn." });
         }
-        if (internalCapability.personTargets && botIds.some(id => {
+        if (internalCapability.directory?.askedAboutPerson && botIds.some(id => {
           const peer = remoteHandoff.resolve(id, directoryOwner);
           return peer && !("published" in peer);
         })) {

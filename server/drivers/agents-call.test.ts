@@ -20,11 +20,22 @@ function context(overrides: Partial<ToolCallContext> = {}): ToolCallContext {
   };
 }
 
+it("groups capability hits by issued target and keeps namesakes separate", async () => {
+  const ctx = context();
+  const archive = { kind: "agent", name: "Archive", target: "@d-2345abcd", capabilities: ["Read"] };
+  ctx.client.api = async () => ({ entries: [archive, { ...archive, target: "@d-3456abcd" }, { ...archive, capabilities: ["Export"] }], total: 3 });
+  const response = await callTool("search_directory", { kind: "capability", query: "Archive" }, ctx);
+  expect(JSON.parse(response.text)).toMatchObject({ total: 3, entries: [
+    { target: "@d-2345abcd", capabilities: ["Read", "Export"] }, { target: "@d-3456abcd", capabilities: ["Read"] },
+  ] });
+});
+
 it("keeps directory guidance scoped to the relevant record owner", async () => {
   const ctx = context();
   ctx.client.api = async () => ({ entries: [{ kind: "person", name: "Ada", capabilities: [] }] });
   const person = await callTool("search_directory", { query: "Ada" }, ctx);
   expect(JSON.parse(person.text).guidance).toContain("exact owner");
+  expect(JSON.parse(person.text).guidance).toContain("勿推断对方是否分享");
   ctx.client.api = async () => ({ entries: [{ kind: "person", name: "Ada" }], total: 1, shared: [] });
   const unavailable = await callTool("search_directory", { kind: "person", query: "Ada" }, ctx);
   expect(JSON.parse(unavailable.text).guidance).toContain("visible to you");

@@ -74,7 +74,7 @@ export function directoryLink({ origin, cookie, people }: { origin: string; cook
       for (const { entry } of index.rows.values()) {
         if (entry.kind !== "person" || !entry.owner || entry.owner.official) continue;
         const { name, email } = entry.owner;
-        if (query.includes(email.toLowerCase()) || (name && query.includes(name.toLowerCase()))) mentions.push(name);
+        if (query.includes(email.toLowerCase()) || (name && query.includes(name.toLowerCase()))) mentions.push({ name, email });
       }
       return mentions;
     },
