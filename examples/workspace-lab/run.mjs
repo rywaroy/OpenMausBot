@@ -6,6 +6,7 @@ import { cases, followups, expanded } from "./cases.mjs";
 import { regression } from "./regression.mjs";
 import { sourceChecks, mixedChecks, sourceFollowups } from "./source-checks.mjs";
 import { runner } from "./catalog.mjs";
+import { memberCases } from "./member-cases.mjs";
 
 const root = resolve(process.env.LAB);
 const maxParallel = Number(process.env.LAB_PARALLEL ?? 4);
@@ -67,6 +68,8 @@ if (process.argv.includes("--sources")) {
   await batch([...existing, ...sourceChecks], 3);
   await batch([...mixedChecks, ...pool.filter(([code]) => ["O08", "O14", "V17", "C03"].includes(code))], 2);
   await batch([...sourceFollowups, ...pool.filter(([code]) => ["A01", "U16", "I10", "E01"].includes(code))], 2);
+} else if (process.argv.includes("--members")) {
+  await batch([...memberCases], 1);
 } else if (precision) {
   const codes = ["A06", "I01", "U06", "U07", "U08", "U09", "U10", "C01", "J10", "H04", "T15", "F04",
     "D14", "K06", "O07", "I09", "K07", "K10"];

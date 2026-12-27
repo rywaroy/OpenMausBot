@@ -1,4 +1,7 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { books, reader, reading } from "./member-cases.mjs";
 import { agents, favorites, members, runner, teams } from "./catalog.mjs";
 const descriptions = process.env.LAB_DESCRIPTIONS && JSON.parse(readFileSync(process.env.LAB_DESCRIPTIONS));
 async function connect(port) {
@@ -13,7 +16,7 @@ async function connect(port) {
   const { bots } = await api("?messages=0");
   return { bots, api };
 }
-await Promise.all(teams.map(async ([team, , port]) => {
+for (const [team, , port] of teams) {
   const { bots, api } = await connect(port);
   for (const [workspace, key, name] of agents) {
     if (workspace !== team) continue;
@@ -31,8 +34,8 @@ await Promise.all(teams.map(async ([team, , port]) => {
     });
     console.log(name, skill.name, tools.map(t => t.mcp.tool));
   }
-}));
-await new Promise(resolve => setTimeout(resolve, 2500));
+}
+await delay(2500);
 for (const [, , port] of [runner, members[0]]) {
   const { bots, api } = await connect(port);
   const dir = "/" + bots.find(b => b.defaultBot).id + "/directory";
@@ -42,5 +45,33 @@ for (const [, , port] of [runner, members[0]]) {
     const name = agents.find(a => a[1] === key)[2];
     const { target } = entries.find(e => e.name === name);
     await api(dir, "PUT", { target, saved: true });
+  }
+}
+
+if (process.argv.includes("--members")) {
+  for (const [key, , port] of members) {
+    if (!books[key]) continue;
+    const { bots, api } = await connect(port);
+    const path = "/" + bots.find(b => b.name === reader).id + "/sharing";
+    const { sources } = await api(path);
+    const lookup = sources.find(s => s.mcp?.tool === "read_records");
+    const direct = key === "junjie";
+    const grant = direct ? lookup : sources.find(s => s.skill === "reading-progress");
+    await api(path + "/" + grant.id, "PUT", {
+      id: grant.id, name: reader, description: reading, audience: "people", readers: ["owner@local.test"],
+      departments: [], approval: false, direct, tools: [lookup.mcp],
+    });
+  }
+  const { bots, api } = await connect(runner[2]);
+  const path = "/" + bots.find(b => b.defaultBot).id + "/directory?kind=agent&limit=40&refresh=1";
+  for (let attempt = 1; ; attempt++) {
+    await delay(1500);
+    const { entries } = await api(path);
+    const shared = entries.filter(e => e.name === reader);
+    if (Object.keys(books).every(key => shared.some(e => e.owner.email === key + "@local.test"))) {
+      writeFileSync(join(process.env.LAB, "shared.json"), JSON.stringify(shared, null, 2));
+      break;
+    }
+    if (attempt === 20) throw Error("Member capabilities were not published.");
   }
 }

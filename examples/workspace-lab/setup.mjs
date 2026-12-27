@@ -51,7 +51,7 @@ for (const [key, name] of workspaces) {
   };
   if (dir === hub) cfg.signIn = { members: people.map(p => p.email) };
   save(dir, "config.json", cfg);
-  execFileSync(process.execPath, ["examples/workspace-lab/seed.mjs", key, name], {
+  execFileSync(process.execPath, ["examples/workspace-lab/seed.mjs", key, name, ...process.argv.slice(2)], {
     stdio: "inherit", env: { ...process.env, HOME: dir, OMB_DATA_DIR: dir },
   });
 }

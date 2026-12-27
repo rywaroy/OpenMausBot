@@ -4,7 +4,7 @@ import { basename, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { deepseekStepUsage } from "../../server/drivers/acp/deepseek-usage.ts";
 import { quoteInNote } from "../../server/peer-provenance.ts";
-import { runner, teams } from "./catalog.mjs";
+import { members, runner, teams } from "./catalog.mjs";
 
 const root = resolve(process.env.LAB);
 const rows = JSON.parse(readFileSync(join(root, "summary.json")));
@@ -30,7 +30,9 @@ const calls = [];
 const decisions = new Map();
 const unmatched = [];
 const start = Math.min(...rows.map(r => r.at));
-for (const [workspace] of [runner, ...teams]) {
+const colleagues = existsSync(join(root, "shared.json")) ? members.slice(1) : [];
+for (const [workspace] of [runner, ...teams, ...colleagues]) {
+  const member = colleagues.some(([key]) => key === workspace);
   const logs = globSync(join(root, workspace, ".dsh/sessions/*/*/session.v4.jsonl.zstd"));
   for (let i = 0; i < logs.length; i += 24) {
     const batch = execFileSync("zstd", ["-dc", ...logs.slice(i, i + 24)], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -43,6 +45,10 @@ for (const [workspace] of [runner, ...teams]) {
         seeded = event.isSeeded;
         code = workspace === runner[0] ? threads.get(basename(session.cwd)) : undefined;
         provider = code && personal.has(basename(session.cwd)) ? "personal" : "local";
+        if (member) {
+          provider = "member";
+          code = rows.find(r => r.at <= session.createdAt && session.createdAt <= r.at + r.elapsedMs)?.code;
+        }
         continue;
       }
       if (session.createdAt < start) continue;
@@ -67,7 +73,7 @@ for (const [workspace] of [runner, ...teams]) {
         decisions.set(session.id, { agent, message, started: session.createdAt, output: [] });
       }
       const usage = deepseekStepUsage(event);
-      if (!usage || workspace !== runner[0] && provider !== "published") continue;
+      if (!usage || workspace !== runner[0] && !member && provider !== "published") continue;
       const item = { code, workspace, provider, ...(scope && { scope: true }), session: session.id, time: event.time, ...usage };
       if (provider === "published") {
         const parts = event.data.message.content.filter(part => part.type === "text");
@@ -100,9 +106,10 @@ for (const row of rows) {
   const sum = field => steps.reduce((n, step) => n + step[field], 0);
   const count = provider => steps.filter(c => c.provider === provider).length;
   totals[row.code] = { calls: steps.length, personal: count("personal"), local: count("local"), published: count("published"),
+    ...(colleagues.length && { member: count("member") }),
     input: sum("input"), cached: sum("cachedInput"), output: sum("output"), total: sum("input") + sum("output") };
 }
 writeFileSync(join(root, "tokens.json"), JSON.stringify({ totals, calls: calls.filter(c => c.code), unmatched }, null, 2));
 console.log("Recorded steps", calls.length - unmatched.length, "unassigned", unmatched.length, "no personal usage",
   rows.filter(r => !totals[r.code].personal).map(r => r.code), "check published usage",
-  rows.filter(r => r.visited.length - r.local.length > totals[r.code].published).map(r => r.code));
+  rows.filter(r => r.activity.flatMap(a => a.trace.filter(e => e.event === "execute")).length > totals[r.code].published).map(r => r.code));

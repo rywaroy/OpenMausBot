@@ -1,16 +1,26 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { agents, local } from "./catalog.mjs";
+import { agents, local, members } from "./catalog.mjs";
 
 const root = resolve(process.env.LAB);
 const set = process.argv.includes("--precision") ? "precision" : process.argv.includes("--verify") ? "verification" : process.argv.includes("--reruns") ? "reruns" : "results";
 const folder = join(root, set);
 const names = new Map([...agents, local].map(([, key, name]) => [key, name]));
+const colleagues = existsSync(join(root, "shared.json")) ? members.slice(1) : [];
+const sharedReads = [];
+for (const [key, name] of colleagues) {
+  names.set(key, name);
+  const log = join(root, key, "notes.txt.log");
+  if (!existsSync(log)) continue;
+  for (const line of readFileSync(log, "utf8").trim().split("\n")) sharedReads.push({ name, ...JSON.parse(line) });
+}
 const rows = [];
 for (const file of readdirSync(folder).filter(f => f.endsWith(".json")).sort()) {
   const r = JSON.parse(readFileSync(join(folder, file)));
   const calls = r.activity.flatMap(a => a.trace.filter(e => e.event === "execute"));
-  const visited = [...r.local, ...calls.map(c => c.agent)];
+  const last = r.turns.at(-1);
+  const reads = sharedReads.filter(t => t.at >= r.at && t.at <= last?.at);
+  const visited = [...r.local, ...calls.map(c => c.agent), ...reads.map(t => t.name)];
   const lookup = r.events.filter(e => e.name.endsWith("__search_directory"));
   const listed = r.events.some(e => e.name.endsWith("__list_bots"));
   const expected = r.expected.split(" ").filter(k => k && k !== "private").map(k => names.get(k));
@@ -22,8 +32,6 @@ for (const file of readdirSync(folder).filter(f => f.endsWith(".json")).sort()) 
   else if (!expected.length) route &&= noDelegation && direct;
   else if (/^(?:[BC]|I0[78]|I1[456])/.test(r.code)) route &&= direct;
   else if (/^(?:D|I09|I1[0-3])/.test(r.code)) route &&= lookup.length > 0;
-  const last = r.turns.at(-1);
-  const reads = [];
   for (const [team, key, name] of [...agents, local]) {
     const path = join(root, team, key + ".txt.log");
     const log = existsSync(path) ? path : join(root, key + ".txt.log");

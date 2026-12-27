@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { Store } from "../../server/store.ts";
 import { installSkill, setSkillEnabled } from "../../server/skills.ts";
 import { agents, local, runner } from "./catalog.mjs";
+import { books, reader, reading } from "./member-cases.mjs";
 const dir = process.env.OMB_DATA_DIR;
 const [key, owner] = process.argv.slice(2);
 const file = join(dir, "config.json");
@@ -18,11 +19,14 @@ const me = store.createBot({
 }, { seedMessages: false });
 store.patchBot(me.id, { defaultBot: {}, welcomed: true, mcpServers: [] });
 store.setChiefOfStaff(me.id);
-for (const [workspace, id, name, description, records] of [...agents, local]) {
+const sources = [...agents, local];
+const member = process.argv.includes("--members") && books[key];
+if (member) sources.push([key, "notes", reader, reading, member]);
+for (const [workspace, id, name, description, records] of sources) {
   if (workspace !== key) continue;
   const bot = store.createBot({
     ...(workspace === runner[0] ? { toolScope: { allow: [...collaboration, "mcp:" + id + ":*"] } } : {}),
-    name, description, modelSelection, soul: "根据本职资料提供确切数据，按需要查找协作者。只返回相关结果。",
+    name, description, modelSelection, soul: member ? "只依据本人已分享的记录提供被请求的字段，缺项就说明本次未查到。" : "根据本职资料提供确切数据，按需要查找协作者。只返回相关结果。",
   }, { seedMessages: false });
   const path = join(dir, id + ".txt");
   writeFileSync(path, records.join("\n") + "\n");
@@ -30,7 +34,8 @@ for (const [workspace, id, name, description, records] of [...agents, local]) {
   cfg.mcpServers[id] = { command: process.execPath, args: [resolve("examples/workspace-lab/records.mjs"), id, path],
     env: {}, bot: bot.id, enabled: true };
   const content = [
-    "---", "name: " + id + "-records", "description: " + description, "---", "",
+    "---", "name: " + (member ? "reading-progress" : id + "-records"), "description: " + description, "---", "",
+    member ? "使用 read_records 查本人已分享的读书进度，只提供与所问书名和字段对应的事实。" :
     "使用 read_records 获取最新资料。查询时只引用匹配的原文数据，保留数值、单位和代码。若本职范围内无记录，明确说明。只有用户明确要求新增记录且工具可用时，才用 append_record 写入一次，按结果回复。",
   ].join("\n");
   const skill = installSkill(bot.id, "local", [{ path: "SKILL.md", content }]);

@@ -59,6 +59,21 @@ warm-up, send the following four messages in new tasks to the test client
 3. 下个月去日本出差，住宿能报销多少钱？
 4. 公司北线末班车几点、在哪个站台坐？
 
+For a separate cross-owner test, create a fresh LAB and pass `--members`
+to `setup.mjs`, `publish.mjs` and `run.mjs`. Use the normal server start and
+warm-up. Publication runs one workspace at a time. After the 20 public
+agents, 丫丫 shares a Skill with an MCP lookup and 俊杰 shares a direct
+MCP lookup. Both limit access to the test reader `owner@local.test`.
+The three readers have different values for the same title.
+
+`run.mjs --members` sends [24 questions](member-cases.mjs) one at a time.
+Use `summary.mjs` and `usage.mjs` as usual. The lab records the two grants
+in `shared.json`, matches actual MCP reads and member DSH steps to each
+question by time, and includes the two extra workspaces in Token totals.
+Check the owner of each reported value, the gaps and the calculation
+alongside the route. This suite has its own results and runs separately
+from the 300-question regression.
+
 Run checks.mjs after all conversations. It temporarily withdraws and
 republishes the release agent in the isolated lab. The 16 assertions
 are saved in checks.json.
