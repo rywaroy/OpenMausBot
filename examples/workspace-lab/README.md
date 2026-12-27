@@ -147,7 +147,8 @@ Run usage.mjs again after these summaries. It joins DSH session usage with
 thread IDs, assignments and remote request messages. `tokens.json` stores
 per-generation usage and per-case totals. Cached input is part of input.
 Check unmatched steps and missing personal usage before computing averages.
-See the [ownership, cross-source lookups and evidence report](REGRESSION-V10.md),
+See the [multi-person lookups and evidence review](REGRESSION-V11.md),
+the [ownership, cross-source lookups and evidence report](REGRESSION-V10.md),
 the [short target, private source and search reuse results](REGRESSION-V9.md),
 the [retrieval, latency and resource results](REGRESSION-V8.md),
 the [ownership, compound query and readback results](REGRESSION-V7.md),
