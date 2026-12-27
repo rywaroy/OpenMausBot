@@ -59,7 +59,11 @@ for (const [workspace] of [runner, ...teams, ...colleagues]) {
         if (workspace === runner[0]) {
           if (prompt.startsWith("Classify one proposed private lookup.")) {
             const { request } = JSON.parse(prompt.split("\n").at(-1));
-            const parent = rows.find(r => r.at <= session.createdAt && r.at + r.elapsedMs >= session.createdAt && quoteInNote(r.question, 20000) === request);
+            const parent = rows.find(r => {
+              if (r.at > session.createdAt || r.at + r.elapsedMs < session.createdAt) return false;
+              const question = r.next && session.createdAt >= r.splitAt ? r.next : r.question;
+              return quoteInNote(question, 20000) === request;
+            });
             code = parent?.code;
             provider = "personal";
             scope = true;

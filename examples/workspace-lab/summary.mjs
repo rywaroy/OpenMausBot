@@ -8,7 +8,8 @@ const folder = join(root, set);
 const names = new Map([...agents, local].map(([, key, name]) => [key, name]));
 const colleagues = existsSync(join(root, "shared.json")) ? members.slice(1) : [];
 const sharedReads = [];
-for (const [key, name] of colleagues) {
+for (const [key, displayName] of colleagues) {
+  const name = process.argv.includes("--namesakes") ? key + "@local.test" : displayName;
   names.set(key, name);
   const log = join(root, key, "notes.txt.log");
   if (!existsSync(log)) continue;

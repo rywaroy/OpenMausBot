@@ -74,6 +74,29 @@ Check the owner of each reported value, the gaps and the calculation
 alongside the route. This suite has its own results and runs separately
 from the 300-question regression.
 
+To repeat the [12 namesake cases](namesake-cases.mjs), start another
+fresh member fixture. Use `setup.mjs --members --namesakes`,
+`publish.mjs --members`, `run.mjs --members --namesakes`,
+`summary.mjs --namesakes` and the usual `usage.mjs`. The directory lists
+both coworkers as 林澈, with different departments and email addresses.
+The summary identifies actual reads by email. For h01 and h11, check
+that the reply asks which coworker the user meant, both coworkers'
+logs show zero reads and the separate public part of h11 is answered.
+
+For the 12 cases with multiple identity clues, repeat the namesake
+setup with a fresh fixture and use `run.mjs --qualifiers`. In q01–q04
+the other person's department or email belongs to a different part of
+the request. Check that neither coworker was contacted. For q05–q12
+check both the identities and the values, including the pair in each
+of the last two cases.
+
+For six two-turn conversations, use the same namesake setup in a
+fresh fixture and replace the run step with `run.mjs --dialogues`.
+Each conversation reuses its task ID. In the summary, `splitAt` is the
+second send time. Compare reads before and after it with `srcA` and
+`srcB` respectively. An empty source requires clarification without
+a read. Check each answer against its own entry in `criterion`.
+
 Run checks.mjs after all conversations. It temporarily withdraws and
 republishes the release agent in the isolated lab. The 16 assertions
 are saved in checks.json.

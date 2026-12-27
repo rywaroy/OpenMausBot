@@ -7,6 +7,7 @@ import { regression } from "./regression.mjs";
 import { sourceChecks, mixedChecks, sourceFollowups } from "./source-checks.mjs";
 import { runner } from "./catalog.mjs";
 import { memberCases } from "./member-cases.mjs";
+import { dialogues, namesakeCases, qualifierCases } from "./namesake-cases.mjs";
 
 const root = resolve(process.env.LAB);
 const maxParallel = Number(process.env.LAB_PARALLEL ?? 4);
@@ -23,19 +24,31 @@ const out = join(root, precision ? "precision" : verification ? "verification" :
 mkdirSync(out, { recursive: true });
 const cli = (verb, ...args) => runControlOmb([verb, "--url", url, "--bot", id, ...args]);
 
-async function measure([code, question, expected, criterion]) {
+async function sendOnce(receipt, ...args) {
+  if (existsSync(receipt)) return JSON.parse(readFileSync(receipt));
+  const sent = await cli("send", ...args);
+  writeFileSync(receipt, JSON.stringify(sent));
+  return sent;
+}
+
+async function measure([code, question, expected, criterion, follow]) {
   const dest = join(out, code + ".json");
   if (existsSync(dest)) return;
-  const receipt = join(out, code + ".sent");
-  const send = existsSync(receipt) ? JSON.parse(readFileSync(receipt)) :
-    await cli("send", "--task", "new", "--title", code + " · " + question.slice(0, 23), "--text", question);
-  writeFileSync(receipt, JSON.stringify(send));
-  const { taskId, at } = send;
+  const { taskId, at } = await sendOnce(join(out, code + ".sent"),
+    "--task", "new", "--title", code + " · " + question.slice(0, 23), "--text", question);
   console.log("start", code, taskId);
   const wait = () => cli("wait", "--task", taskId, "--timeout", "240");
   let { status } = await wait();
   if (status === "needs-user") {
     await new Promise(resolve => setTimeout(resolve, 10000));
+    ({ status } = await wait());
+  }
+  let splitAt;
+  if (follow) {
+    if (status !== "settled") throw Error(code + " stopped before the follow-up.");
+    const second = await sendOnce(join(out, code + ".next.sent"), "--task", taskId, "--text", follow.next);
+    if (second.taskId !== taskId) throw Error(code + " switched threads.");
+    splitAt = second.at;
     ({ status } = await wait());
   }
   const { messages } = await get("threads/" + taskId + "/messages");
@@ -51,7 +64,7 @@ async function measure([code, question, expected, criterion]) {
     ...(m.tool.ok === false && m.tool.output?.includes("Private source.") && { privateRefusal: true }),
   }));
   const turns = messages.filter(m => m.role === "bot" && m.kind === "text").map(m => ({ at: m.at, text: m.text }));
-  const result = { code, question, expected, criterion, taskId, at, status, turns, local, events, activity, jobs };
+  const result = { code, question, expected, criterion, taskId, at, status, turns, local, events, activity, jobs, ...follow, splitAt };
   writeFileSync(dest, JSON.stringify(result, null, 2));
   console.log("done", code, status, turns.at(-1)?.text.slice(0, 72).replaceAll("\n", " "), activity.length);
 }
@@ -68,8 +81,13 @@ if (process.argv.includes("--sources")) {
   await batch([...existing, ...sourceChecks], 3);
   await batch([...mixedChecks, ...pool.filter(([code]) => ["O08", "O14", "V17", "C03"].includes(code))], 2);
   await batch([...sourceFollowups, ...pool.filter(([code]) => ["A01", "U16", "I10", "E01"].includes(code))], 2);
+} else if (process.argv.includes("--qualifiers")) {
+  await batch([...qualifierCases], 1);
+} else if (process.argv.includes("--dialogues")) {
+  await batch([...dialogues], 1);
 } else if (process.argv.includes("--members")) {
-  await batch([...memberCases], 1);
+  const questions = process.argv.includes("--namesakes") ? namesakeCases : memberCases;
+  await batch([...questions], 1);
 } else if (precision) {
   const codes = ["A06", "I01", "U06", "U07", "U08", "U09", "U10", "C01", "J10", "H04", "T15", "F04",
     "D14", "K06", "O07", "I09", "K07", "K10"];

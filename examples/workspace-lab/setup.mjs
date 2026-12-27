@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { sessionCookieName } from "../../server/request-auth.ts";
 import { loadEnvironmentId } from "../../server/environment.ts";
 import { SessionRegistry } from "../../server/sessions.ts";
+import { namesakes } from "./namesake-cases.mjs";
 import { members, directory, workspaces, teams, runner } from "./catalog.mjs";
 
 process.umask(0o077);
@@ -14,6 +15,7 @@ const hub = join(root, directory[0]);
 const save = (dir, file, data) => writeFileSync(join(dir, file), JSON.stringify(data, null, 2));
 const people = [...members, ...teams].map(([key, name]) => ({
   name, email: key + "@local.test", official: teams.some(t => t[0] === key),
+  ...(process.argv.includes("--namesakes") && namesakes[key]),
 }));
 mkdirSync(root);
 mkdirSync(hub);
