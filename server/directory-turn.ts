@@ -35,6 +35,10 @@ export type PeerLookups = {
   completed: { owner: string; request: string; result: string }[];
 };
 
+export function publishedAlias(target: string) {
+  return "@d-" + canonicalTarget(target).replace(/^remote-workspace-/, "").slice(0, 8);
+}
+
 export function createDirectoryTurn(directRequest?: string, peers?: PeerLookups) {
   const targets = new Map<string, string>();
   const discovered = new Map<string, string>();
@@ -46,7 +50,7 @@ export function createDirectoryTurn(directRequest?: string, peers?: PeerLookups)
   const suggested = new Set<string>();
   const results = new Map<string, ReturnType<WorkspaceLink["search"]>>();
   function alias(target: string) {
-    const id = "@d-" + canonicalTarget(target).replace(/^remote-workspace-/, "").slice(0, 8);
+    const id = publishedAlias(target);
     if (targets.has(id) && targets.get(id) !== target) return target;
     targets.set(id, target);
     return id;

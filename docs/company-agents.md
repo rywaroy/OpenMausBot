@@ -38,7 +38,72 @@ requests. Each provider runs its own model, Skills and MCP tools.
    keeps the last 100 successful call traces in its local directory database.
    Activity excludes prompts, replies and MCP contents.
 
-### Private data
+## Identity context
+
+The directory derives the initiating account from the authenticated session.
+The display name comes from the directory roster. Email is the account key
+and also identifies the owning workspace in this version. A name alone can
+match multiple accounts. A local directory invocation can use the configured
+workspace profile. With neither a session nor a profile, no identity is attached.
+
+The workspace host supplies the first caller's local agent ID and display
+name. These are workspace-reported labels for tracing. The directory sets
+the caller's workspace from the session, selects the executor from the
+publication, and uses that executor as the next caller on delegation.
+The original user and trace ID stay fixed. A first request made directly
+through the directory API may omit the caller's agent ID and name.
+The directory rejects attempts to set the initiating user in the request.
+When a delegation contains a short public target, subsequent agents can
+reuse that target if it appears in the original assignment and resolves
+uniquely in the initiating account's directory. Visibility, depth and
+cycle checks still use the full target.
+
+### MCP integration
+
+A tool opts in through its tool definition. The host supplies the context
+as a sibling of `arguments` on `tools/call`. Model-generated arguments
+remain separate. Existing tools that omit the declaration receive their
+usual parameters. Standard publication bindings include the declaration
+in the tool revision, so scan and publish again after changing it.
+
+```js
+const key = "openmausbot.dev/identity";
+server.registerTool("add_entry", {
+  _meta: { [key]: true },
+  inputSchema: { content: z.string() },
+  annotations: { readOnlyHint: false },
+}, async ({ content }, extra) => {
+  const identity = extra._meta?.[key];
+  if (!identity) throw Error("This tool requires a directory session.");
+  await store.add({ authorId: identity.user.email, content });
+  return { content: [{ type: "text", text: "Saved" }] };
+});
+```
+
+Example metadata for a delegated call
+
+```json
+{
+  "openmausbot.dev/identity": {
+    "user": { "email": "ada@example.test", "name": "Ada" },
+    "caller": { "workspaceId": "studio@example.test", "agentId": "a1", "name": "Catalog" },
+    "executor": { "workspaceId": "support@example.test", "agentId": "a2", "name": "Lookup" },
+    "traceId": "63dee795-0cdf-44c7-ab69-602de115da3b",
+    "depth": 2
+  }
+}
+```
+
+This applies to calls made by the workspace host for published tools,
+initial lookups, writes, readbacks and shared member capabilities. Ordinary
+standalone MCP clients have their own identity mechanisms. The tool sees
+the current requester even when reading someone else's records. Store
+authorship at write time and use the stored author for later queries.
+Identity metadata carries no login cookie and grants no additional access.
+A remote MCP service must authenticate its connection to the host before
+trusting the host's assertion. Keep the service's own access checks in place.
+
+## Private data
 
 For a local agent that holds the owner's personal records, mark its
 description with `私人`, `私有`, `仅本人`, `仅自己`, `private` or `owner-only`.

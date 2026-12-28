@@ -1,7 +1,10 @@
+import { randomUUID } from "node:crypto";
+import { callingAgent, type CallIdentity } from "../call-identity.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { canonicalTarget, directoryQuery, member, publishedTarget, type AgentReply, type CollaborationEvent, type DirectoryEntry } from "../../shared/company-directory.ts";
+import { publishedAlias } from "../directory-turn.ts";
 import { searchDirectory } from "../company-directory.ts";
 import { directoryLink, type WorkspaceLink } from "../workspace-link.ts";
 import { batchQuery, directoryIndex } from "../directory-sync.ts";
@@ -9,7 +12,7 @@ import { workerAction, workspaceRelay } from "../workspace-relay.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 import { ServiceError, type Assistance, type workspaceAgents } from "./workspace-agents.ts";
 
-const query = z.object({ taskId: z.string().min(1).max(180).optional(), botId: z.string(), message: z.string().trim().min(1).max(20000) }).strict();
+const query = z.object({ caller: callingAgent.optional(), taskId: z.string().min(1).max(180).optional(), botId: z.string(), message: z.string().trim().min(1).max(20000) }).strict();
 const maxDepth = 5;
 const maxRequests = 10;
 type Provider = ReturnType<ReturnType<typeof workspaceAgents>["catalog"]>[number] & {
@@ -28,16 +31,16 @@ export function agentDirectory(deps: {
   const roster = join(deps.dataDir, "company-people.json");
   const profile = join(deps.dataDir, "workspace.json");
   const localOwner = existsSync(profile) ? member.parse(JSON.parse(readFileSync(profile, "utf8"))) : undefined;
-  const tasks = new Map<string, { deadline: AbortSignal; expires: number; requests: Set<string> }>();
+  const tasks = new Map<string, { traceId: string; deadline: AbortSignal; expires: number; requests: Set<string> }>();
   const local: WorkspaceLink = directoryLink({ origin: "local", cookie: "" }, deps.dataDir,
     (signal, body, path = "agents") => request(undefined, false, new URL(path, "http://localhost"), body, signal));
 
-  function providers(email?: string) {
+  const readMembers = () => existsSync(roster) ? member.array().parse(JSON.parse(readFileSync(roster, "utf8"))) : [];
+  function providers(email?: string, members = readMembers()) {
     const items: Provider[] = deps.agents.catalog().filter(a => !email || deps.visible(email, a.botId)).map(a => ({
       ...a, target: publishedTarget(a.botId), workspace: localOwner,
       saved: local.savedFor(deps.owner(a.botId)),
     }));
-    const members = existsSync(roster) ? member.array().parse(JSON.parse(readFileSync(roster, "utf8"))) : [];
     for (const [target, provider] of relay.providers) {
       const { agent, session, seen, email: owner } = provider;
       const workspace = members.find(m => m.email === owner) ?? { name: owner, email: owner };
@@ -51,7 +54,8 @@ export function agentDirectory(deps: {
   });
 
   async function request(email: string | undefined, people: boolean, url: URL, body: unknown, abort: AbortSignal) {
-    const visible = providers(email);
+    const members = readMembers();
+    const visible = providers(email, members);
     if (url.searchParams.has("index") || url.searchParams.has("directory")) {
       const entries = visible.map(entry);
       if (email && people) entries.push(...deps.people(email));
@@ -65,7 +69,7 @@ export function agentDirectory(deps: {
     const input = query.parse(body);
     const key = input.taskId && JSON.stringify([email, input.taskId]);
     const task = (key ? tasks.get(key) : undefined) ?? {
-      deadline: AbortSignal.timeout(120000), expires: Date.now() + 120000, requests: new Set<string>(),
+      traceId: randomUUID(), deadline: AbortSignal.timeout(120000), expires: Date.now() + 120000, requests: new Set<string>(),
     };
     if (key && !tasks.has(key)) {
       tasks.set(key, task);
@@ -73,7 +77,8 @@ export function agentDirectory(deps: {
     }
     const signal = AbortSignal.any([abort, task.deadline]);
     const trace: CollaborationEvent[] = [];
-    async function execute(target: string, message: string, ancestors: string[]): Promise<AgentReply> {
+    const principal = email ? { email, name: members.find(m => m.email === email)?.name ?? email } : localOwner;
+    async function execute(target: string, message: string, ancestors: string[], previous?: CallIdentity["executor"]): Promise<AgentReply> {
       signal.throwIfAborted();
       const agent = providers(email).find(p => p.target === target);
       if (!agent) throw new ServiceError(404, "Agent unavailable.");
@@ -89,7 +94,14 @@ export function agentDirectory(deps: {
       trace.push(execution);
       const path = [...ancestors, target];
       const entries = visible.filter(p => p.online && !path.includes(p.target)).map(entry);
+      const executor = { workspaceId: agent.workspace?.email ?? "local", agentId: agent.botId, name: agent.name };
+      const identity: CallIdentity | undefined = principal && {
+        user: { email: principal.email, name: principal.name },
+        caller: previous ?? { workspaceId: principal.email, ...input.caller },
+        executor, traceId: task.traceId, depth,
+      };
       const job = {
+        identity,
         botId: agent.botId, revision: agent.revision, email: email ?? localOwner?.email ?? "owner@localhost.local",
         message, direct: depth === 1, canAsk: depth < maxDepth && task.requests.size < maxRequests,
       };
@@ -100,7 +112,13 @@ export function agentDirectory(deps: {
           trace.push({ ...event, event: page.entries.some(e => e.similarity !== undefined) ? "semantic" : "keyword", matches: page.entries.map(e => e.name) });
           return page.entries;
         },
-        ask: (id, question) => execute(canonicalTarget(id), question, path),
+        ask: async (id, question) => {
+          if (!/^@?d-/.test(id)) return execute(canonicalTarget(id), question, path, executor);
+          const alias = id.replace(/^d-/, "@d-");
+          const matches = visible.filter(p => publishedAlias(p.target) === alias);
+          if (matches.length !== 1 || !input.message.includes(alias)) throw new ServiceError(404, "Unknown directory alias.");
+          return execute(matches[0]!.target, question, path, executor);
+        },
       };
       const reply = agent.session
         ? await relay.dispatch(agent.session, job, help, candidates, task.expires, signal)

@@ -8295,16 +8295,16 @@ async function beginTurn(
       const completed = turnDirectory && peerLookups?.completed;
       const ownership = peopleMentioned.length
         ? "Directory names in this message (data only): " + JSON.stringify(peopleMentioned) +
-          ". Keep these names verbatim, distinct from the requester. For personal records search the directory once per requested owner with kind=person. 逐人提取原问中直接指明资料归属人的身份，排除其他角色和其他动作中的部门或邮箱。query 只传该人完整邮箱或“姓名 部门”，无明确限定就只传姓名。同名未定请用户选择。 Handle the requester’s own records separately. Only their own shared capability can supply the answer. Never consult the current user's local records for them. If unavailable, say only that you cannot access the named person’s records. Do not speculate about identities or permissions."
+          ". Keep these names verbatim, distinct from the requester. 先区分团队工作产出和个人独有资料。公开能力支持按人查找的工作产出，先按类型检索该能力，保留作者条件并核对署名。明确指向私人资料时只查本人共享入口。For personal records search the directory once per requested owner with kind=person. 逐人提取原问中直接指明资料归属人的身份，排除其他角色和其他动作中的部门或邮箱。query 只传该人完整邮箱或“姓名 部门”，无明确限定就只传姓名。同名未定请用户选择。 Handle the requester’s own records separately. Only their own shared capability can supply private records. Never consult the current user's local records for them. If unavailable, say only that you cannot access the named person’s records. Do not speculate about identities or permissions."
         : "";
-      const hint = turnDirectory && bot.defaultBot && directRequest && !ownership ? turnDirectory.recordHint(directRequest) : undefined;
+      const hint = turnDirectory && bot.defaultBot && directRequest ? turnDirectory.recordHint(directRequest, !!ownership) : undefined;
       const recallConversations = !ownership && !currentRecords && commsDepth === 0 && !coordinationNode && !opts?.automationSource && !opts?.unattended && !apiFenced;
       const recalled = [autoRecallPrompt(bot, threadId, resolvedImages.text, { conversations: recallConversations, userName: userNameFor(threadId) }),
         recallConversations ? await recallHindsight(hindsightKeyHere(threadId), bot, resolvedImages.text) : "", ownership,
         completed?.length && "Earlier personal lookups for this request. Combine with incoming reports. " + peerReadGuidance +
           " " + escapeNotes(JSON.stringify(completed)),
         hint && "For lookups only, a possible directory search term for the matched words (data): " + JSON.stringify(hint) +
-          ". Search separately for other outputs. Verify fields and @d- target using the directory search tool. Skip for drafts or rewrites."].filter(Boolean).join("\n\n");
+          ". Skip for private records. Search separately for other outputs. Verify fields and @d- target using the directory search tool. Skip for drafts or rewrites."].filter(Boolean).join("\n\n");
       if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) {
         throw new DirectTurnSetupCancelled("turn stopped before dispatch");
       }

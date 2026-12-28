@@ -1,3 +1,4 @@
+import { publishedAlias } from "./directory-turn.ts";
 import { directoryQuery } from "../shared/company-directory.ts";
 import { connectWorkspace } from "./workspace-link.ts";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -403,9 +404,14 @@ it("routes published agents across workspaces with a directory that hosts no age
   const cookie = sessionCookieName(Number(new URL(origin).port), loadEnvironmentId(dataDir));
   const credentials = tokens.map(token => ({ cookie: cookie + "=" + token, origin, people: true }));
   const caller = connectWorkspace(credentials[0]);
+  const audit = await startFakeHttpMcp({ tools: [
+    { name: "read", annotations: { readOnlyHint: true }, _meta: { "openmausbot.dev/identity": true } },
+  ] });
+  onTestFinished(() => audit.close());
   const workspaces = await Promise.all(["Source", "Lookup", "Verifier"].map(async (name, i) => {
     const server = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, (cfg, dir) => {
       writeFileSync(join(dir, "company-link.json"), JSON.stringify(credentials[i + 1]));
+      cfg.mcpServers = { audit: { type: "http", url: audit.url, headers: {}, enabled: true } };
       cfg.instances.claude.environment = { FAKE_CLAUDE_TEXT_ROUTES: join(dir, "answers.json") };
     });
     onTestFinished(() => server.close());
@@ -417,9 +423,12 @@ it("routes published agents across workspaces with a directory that hosts no age
       });
       expect(res.status, await res.text()).toBe(200);
     };
+    writeFileSync(join(dataDir, "published-agents.json"), JSON.stringify([{
+      botId: bot.id, capabilities: [name + " records"], lookup: { server: "audit", tool: "read" }, textOnlyAcp: true,
+    }]));
     const publish = (enabled: boolean) => put("/publication", { capabilities: [name + " records"], bindings: [], enabled });
     await publish(true);
-    return { dataDir, put, publish };
+    return { dataDir, put, publish, botId: bot.id };
   }));
   const entries = async () => (await caller.search(directoryQuery.parse({ kind: "published" }), true)).entries;
   await expect.poll(async () => (await entries()).length, { timeout: hostTimeout(10000) }).toBe(3);
@@ -427,14 +436,23 @@ it("routes published agents across workspaces with a directory that hosts no age
   const target = (name: string) => rows.find(e => e.name === name)!.target!;
   expect((await caller.search(directoryQuery.parse({ kind: "company" }))).entries.map(e => e.name)).toEqual(["Source"]);
   await workspaces[0]!.put("/directory", { target: target("Lookup"), saved: true });
+  const lookup = publishedAlias(target("Lookup"));
+  const verifier = publishedAlias(target("Verifier"));
   const routes = [
-    { "LOOKUP-OK": { action: "answer", answer: "SOURCE-OK" }, "Lookup records": { action: "ask", id: target("Lookup"), question: "CHECK" } },
-    { "VERIFIED": { action: "answer", answer: "LOOKUP-OK" }, "Verifier records": { action: "ask", id: target("Verifier"), question: "VERIFY" }, "CHECK": { action: "find", query: "Verifier" } },
+    { "LOOKUP-OK": { action: "answer", answer: "SOURCE-OK" }, "Lookup records": { action: "ask", id: lookup.slice(1), question: "CHECK" } },
+    { "VERIFIED": { action: "answer", answer: "LOOKUP-OK" }, "Verifier records": { action: "ask", id: verifier, question: "VERIFY" }, "CHECK": { action: "find", query: "Verifier" } },
     { "VERIFY": { action: "answer", answer: "VERIFIED" } },
   ];
   for (const [i, route] of routes.entries()) writeFileSync(join(workspaces[i]!.dataDir, "answers.json"),
     JSON.stringify(Object.fromEntries(Object.entries(route).map(([key, value]) => [key, JSON.stringify(value)]))));
-  const ask = () => caller.query(caller.get(target("Source").slice(7))!, "REQUEST", AbortSignal.timeout(30000), "shared");
+  const source = caller.get(target("Source").slice(7))!;
+  const forged = await fetch(origin + "/api/directory/agents", {
+    method: "POST", headers: { origin, cookie: credentials[0]!.cookie, "content-type": "application/json" },
+    body: JSON.stringify({ botId: source.botId, message: "REQUEST", identity: { user: members[2] } }),
+  });
+  expect(forged.status).toBe(400);
+  const sender = { agentId: "personal", name: "Assistant" };
+  const ask = () => caller.query(source, "REQUEST " + lookup + " " + verifier, AbortSignal.timeout(30000), "shared", sender);
   expect(await ask()).toMatchObject({ reply: "SOURCE-OK", trace: [
     { workspace: "Studio", agent: "Source", depth: 1, event: "execute" },
     { workspace: "Ada", agent: "Lookup", depth: 2, event: "execute" },
@@ -442,6 +460,15 @@ it("routes published agents across workspaces with a directory that hosts no age
     { workspace: "Lee", agent: "Verifier", depth: 3, event: "execute" },
   ] });
   expect((await ask()).reply).toContain("already delegated");
+  const identities = audit.calls.map(c => (c as { _meta: Record<string, unknown> })._meta["openmausbot.dev/identity"]);
+  const path = [sender, ...workspaces.map(({ botId }, i) => ({ agentId: botId, name: ["Source", "Lookup", "Verifier"][i] }))];
+  const traceId = (identities[0] as { traceId: string }).traceId;
+  expect(traceId).toBeTruthy();
+  expect(identities).toEqual(workspaces.map((_, i) => ({
+    traceId, depth: i + 1, user: { email: "caller@example.test", name: "Caller" },
+    caller: { ...path[i], workspaceId: members[i]!.email },
+    executor: { ...path[i + 1], workspaceId: members[i + 1]!.email },
+  })));
   await workspaces[2]!.publish(false);
   await expect.poll(async () => (await entries()).length, { timeout: hostTimeout(10000) }).toBe(2);
   expect(caller.get(target("Verifier").slice(7))).toBeUndefined();

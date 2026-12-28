@@ -117,6 +117,30 @@ readback records provider verification from the execution trace. For
 L01/03/05/07, require an actual subsequent read to credit the requested
 verification. Retain failed and incomplete runs in the denominator.
 
+### Identity
+
+[DSH run results and traces](IDENTITY.md)
+
+Use a fresh isolated LAB from the setup instructions above with the current
+seed and publish scripts. The lab installs identity-aware MCP tools using
+`--identity`. Existing installations keep their previous tool definitions.
+Run this check on its own after publishing, with the same LAB and LAB_PORT
+as the active launcher. Use one run per directory because the first step
+appends a real test record. No login UI setup is required.
+
+```sh
+node examples/workspace-lab/identity.mjs
+```
+
+The check sends three sequential requests using the control CLI and real
+DSH in the test workspaces. The first is an unsigned write from 丫丫, the
+second is a different member's lookup, and the third starts a multi-agent
+lookup from 丫丫. The client checks tool logs and stored records as well as
+answers. Each receipt in `$LAB/identity` includes the task ID, question,
+answer and per-tool trace. Keep this folder private. See the
+[manual walkthrough](../../docs/workspace-lab-zh.md#身份传递验收)
+and [MCP contract](../../docs/company-agents.md#identity-context).
+
 ### 300 cases and DSH usage
 
 Use Node 24 and install the zstd command. In the second terminal, with

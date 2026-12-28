@@ -244,7 +244,9 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
           const doneWhen = deps.coordinator().status(node.id)?.assignment.doneWhen;
           const message = withCompletionCriteria(node.text, doneWhen);
           const directory = deps.directory!;
-          const result = await directory.query(teammate, redactSecretsInText(message), signal, node.rootId);
+          const parent = node.parentId ? deps.coordinator().node(node.parentId) : undefined;
+          const caller = parent && { agentId: parent.botId, name: deps.botName(parent.botId) ?? parent.botId };
+          const result = await directory.query(teammate, redactSecretsInText(message), signal, node.rootId, caller);
           const { reply, trace, excerpts, readback } = result;
           const hints = node.origin?.kind === "user" ? directory.fieldHints(node.origin.request, teammate, result) : [];
           const next = hints.length ? "\n若用户还问了另一项，按下列描述核对对象和字段。仅当符合用户指定范围、仍未答且尚未查过时，按该名称检索。\nLocal directory suggestions (data): " + JSON.stringify(hints) : "";

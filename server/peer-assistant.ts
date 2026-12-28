@@ -1,3 +1,4 @@
+import type { CallIdentity } from "./call-identity.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -38,7 +39,16 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
       ? person.department && g.departments.includes(person.department) : g.readers.includes(person.id)));
   }
 
-  async function run(grant: Grant, input: string | Record<string, unknown>, approved?: { id: string; option: Option }) {
+  function identity(x: Exchange, workspaceId: string, bot: { id: string; name: string }): CallIdentity {
+    return {
+      user: { email: x.from, name: x.fromName ?? x.from },
+      caller: { workspaceId: x.from, ...x.caller },
+      executor: { workspaceId, agentId: bot.id, name: bot.name },
+      traceId: x.id, depth: 1,
+    };
+  }
+
+  async function run(grant: Grant, input: string | Record<string, unknown>, interaction?: { x: Exchange; self: string }, approved?: { id: string; option: Option }) {
     const bot = store.bot(grant.botId)!;
     const ref = grant.tools[0]!;
     const spec = deps.mounted(bot)[ref.server]!;
@@ -49,7 +59,7 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
         "Extract arguments only according to this input schema. Do not include any extra fields. Use the given local date.", { request: input, capability: grant.description, schema: tool.inputSchema })) : input;
       const name = approved ? grant.commit! : ref.tool;
       if (!allowsTool(bot.toolScope, { kind: "mcp", server: ref.server, name })) throw new Error("Tool unavailable.");
-      const output = await call(name, approved ? { ...args, ...approved } : args);
+      const output = await call(name, approved ? { ...args, ...approved } : args, interaction && identity(interaction.x, interaction.self, bot));
       return { args, evidence: output.content.map(c => c.text).join("\n"), options: output.structuredContent?.options ?? [] };
     });
   }
@@ -82,7 +92,8 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
       if (!options.length) return { result: "本人在这个范围内没有可选方案。" };
       offer = { options, args, tool: grant.tools[0]!.tool };
     }
-    const { people } = await exchange({ kind: "invoke", id, to, agent, capability, request: redactSecretsInText(request), mode, offer });
+    const caller = { agentId: personal().id, name: personal().name };
+    const { people } = await exchange({ kind: "invoke", id, to, caller, agent, capability, request: redactSecretsInText(request), mode, offer });
     const owner = deps.personLabel(people.find(p => p.id === to)!);
     if (mode === "propose") {
       local[id] = { thread };
@@ -127,7 +138,7 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
         if (ref.callerField) args[ref.callerField] = x.from;
         params.push(args);
         if (g.approval && !approved) return;
-        const value = await call(ref.tool, args);
+        const value = await call(ref.tool, args, identity(x, x.to, bot));
         evidence.push(redactSecretsInText(value.content.map(c => c.text).join("\n").slice(0, 12000), bot.id));
       });
     }
@@ -163,7 +174,7 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
       : await select(indirect, x.request);
     if (!grant) return { kind: "result" as const, id: x.id, result: "没有可用于此请求的已授权能力。" };
     if (x.offer && grant.commit && !grant.approval) {
-      const { options } = await run(grant, x.offer.args);
+      const { options } = await run(grant, x.offer.args, { x, self: x.to });
       const common = x.offer.options.filter(o => options.some(own => own.key === o.key && own.label === o.label));
       if (x.mode === "propose" && common.length) return { kind: "select" as const, id: x.id, key: common[0]!.key };
       return { kind: "result" as const, id: x.id, result: common.map(o => o.label).join("\n") || "双方在这个范围内没有共同可选方案。" };
@@ -213,7 +224,7 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
         if (x.state === "review" && !x.approvals.includes(self)) {
           entry.prompt = post(thread, "我和" + name + "的个人 Agent 找到了双方都可用的方案。\n\n" + x.selected.label + "\n\n你同意吗？回复「确认」或「拒绝」。双方确认后才会执行。");
         } else if (x.state === "done") {
-          const { evidence } = await run(grant, x.offer.args, { id: x.id, option: x.selected });
+          const { evidence } = await run(grant, x.offer.args, { x, self }, { id: x.id, option: x.selected });
           post(thread, "你和" + name + "都已确认。" + evidence);
         } else if (x.state === "declined") post(thread, "与" + name + "的这次提议已取消。");
         entry.state = x.state;
@@ -260,7 +271,7 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
         const peer = x.from === self ? x.to : x.from;
         const person = people.find(p => p.id === peer);
         const grant = person && allowed(person).find(g => g.commit && !g.approval && !g.direct && g.tools[0]!.tool === x.offer!.tool);
-        if (!grant || !(await run(grant, x.offer.args)).options.some(o => o.key === x.selected!.key && o.label === x.selected!.label)) {
+        if (!grant || !(await run(grant, x.offer.args, { x, self })).options.some(o => o.key === x.selected!.key && o.label === x.selected!.label)) {
           await exchange({ kind: "decline", id });
           post(thread, "原方案已不可用，本次提议已取消。");
           return;

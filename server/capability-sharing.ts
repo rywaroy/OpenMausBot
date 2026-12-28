@@ -1,3 +1,4 @@
+import { identityKey, type CallIdentity } from "./call-identity.ts";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -30,7 +31,8 @@ const key = (bot: string, kind: string, ...ids: string[]) => fingerprint([bot, k
 const schema = z.object({
   name: z.string(), description: z.string().optional(), inputSchema: z.object({ properties: z.record(z.string(), z.unknown()).optional() }).passthrough().optional(),
   annotations: z.object({ readOnlyHint: z.boolean().optional() }).optional(),
-});
+  _meta: z.object({ [identityKey]: z.unknown().optional() }).optional(),
+}).transform(({ _meta, ...tool }) => ({ ...tool, identity: _meta?.[identityKey] === true || undefined }));
 const result = z.object({
   isError: z.boolean().optional(),
   content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
@@ -41,13 +43,13 @@ const same = (a: ToolRef, b: ToolRef) => a.server === b.server && a.tool === b.t
 const advertised = (g: Grant) => g.name === g.description ? g.name : g.name + " · " + g.description;
 
 export async function withTools<T>(spec: McpServerSpec, approved: boolean, work: (
-  list: z.infer<typeof schema>[], call: (name: string, args: object) => Promise<z.infer<typeof result>>,
+  list: z.infer<typeof schema>[], call: (name: string, args: object, identity?: CallIdentity) => Promise<z.infer<typeof result>>,
 ) => Promise<T>) {
   const signal = AbortSignal.timeout(45000);
   const client = "url" in spec ? new RemoteMcpClient(spec)
     : new ChatMcpClient(approved ? { ...spec, env: { ...spec.env, OMB_APPROVED_CAPABILITY: "1" } } : spec, false, true);
   try {
-    const list = [];
+    const list: z.infer<typeof schema>[] = [];
     if (client instanceof ChatMcpClient) list.push(...schema.array().parse(await client.tools(signal)));
     else {
       await client.initialize("openmausbot-capabilities", signal);
@@ -59,8 +61,9 @@ export async function withTools<T>(spec: McpServerSpec, approved: boolean, work:
         cursor = page.nextCursor;
       } while (cursor);
     }
-    return await work(list, async (name, args) => {
-      const params = { name, arguments: args };
+    return await work(list, async (name, args, identity) => {
+      const tool = list.find(t => t.name === name);
+      const params = { name, arguments: args, ...(identity && tool?.identity && { _meta: { [identityKey]: identity } }) };
       const raw = client instanceof ChatMcpClient ? await client.call("tools/call", params, signal, 15000) : await client.request("tools/call", params, signal);
       const output = result.parse(raw);
       if (output.isError) throw new Error("Capability could not complete the request.");

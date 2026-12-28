@@ -31,7 +31,7 @@ for (const [workspace, id, name, description, records] of sources) {
   const path = join(dir, id + ".txt");
   writeFileSync(path, records.join("\n") + "\n");
   store.patchBot(bot.id, { mcpServers: [id] });
-  cfg.mcpServers[id] = { command: process.execPath, args: [resolve("examples/workspace-lab/records.mjs"), id, path],
+  cfg.mcpServers[id] = { command: process.execPath, args: [resolve("examples/workspace-lab/records.mjs"), id, path, "--identity"],
     env: {}, bot: bot.id, enabled: true };
   const content = [
     "---", "name: " + (member ? "reading-progress" : id + "-records"), "description: " + description, "---", "",

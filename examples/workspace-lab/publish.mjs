@@ -62,16 +62,18 @@ if (process.argv.includes("--members")) {
       departments: [], approval: false, direct, tools: [lookup.mcp],
     });
   }
-  const { bots, api } = await connect(runner[2]);
-  const path = "/" + bots.find(b => b.defaultBot).id + "/directory?kind=agent&limit=40&refresh=1";
-  for (let attempt = 1; ; attempt++) {
-    await delay(1500);
-    const { entries } = await api(path);
-    const shared = entries.filter(e => e.name === reader);
-    if (Object.keys(books).every(key => shared.some(e => e.owner.email === key + "@local.test"))) {
-      writeFileSync(join(process.env.LAB, "shared.json"), JSON.stringify(shared, null, 2));
-      break;
+  for (const [, , port] of [runner, members[0]]) {
+    const { bots, api } = await connect(port);
+    const path = "/" + bots.find(b => b.defaultBot).id + "/directory?kind=agent&limit=40&refresh=1";
+    for (let attempt = 1; ; attempt++) {
+      await delay(1500);
+      const { entries } = await api(path);
+      const shared = entries.filter(e => e.name === reader);
+      if (Object.keys(books).every(key => shared.some(e => e.owner.email === key + "@local.test"))) {
+        if (port === runner[2]) writeFileSync(join(process.env.LAB, "shared.json"), JSON.stringify(shared, null, 2));
+        break;
+      }
+      if (attempt === 20) throw Error("Member capabilities were not published.");
     }
-    if (attempt === 20) throw Error("Member capabilities were not published.");
   }
 }

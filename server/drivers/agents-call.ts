@@ -345,7 +345,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
         return { text: JSON.stringify({ contacts: [], guidance: "本次人员检索没有匹配。此项停止查找，请用户确认姓名或完整邮箱。勿改写身份、转查其他来源或判断资料和权限。其他问题独立完成。" }) };
       }
       const guidance = visibleCount === 0
-        ? "No matching source is visible to you. 此项只答“我目前无法访问该同事的这项资料。”多人时照抄各自原称呼区分，勿扩写或推测姓名、原因、权限规则。其他部分独立查询。"
+        ? "No matching personal source is visible to you. 按作者查询团队工作记录时，按记录类型查共享能力，保留作者条件。私人资料此项只答“我目前无法访问该同事的这项资料。”多人时照抄各自原称呼区分，勿扩写或推测姓名、原因、权限规则。其他部分独立查询。"
         : "Match the exact owner and requested fields. For each owner use their @p- target with use_capability, @d- with coordinate_bots. Disambiguate by email. 这些查询入口可用，按原问逐人转交所问字段和条件。勿推断对方是否分享、记录或授权。问材料能否证明时仅以实际回执为据。";
       if (args.kind === "person" && visibleCount) {
         return { text: JSON.stringify({ visibleToRequester, guidance }) };

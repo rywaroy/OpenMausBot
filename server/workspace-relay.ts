@@ -1,3 +1,4 @@
+import { callIdentity } from "./call-identity.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { fingerprint } from "./capability-sharing.ts";
@@ -20,7 +21,7 @@ export const workerAction = z.discriminatedUnion("action", [
 const delivery = z.object({
   active: id.array(),
   jobs: z.array(z.object({
-    id, expires: z.number(), botId: z.string(), revision: z.string(), email: z.string(), message: z.string(),
+    id, identity: callIdentity.optional(), expires: z.number(), botId: z.string(), revision: z.string(), email: z.string(), message: z.string(),
     direct: z.boolean(), canAsk: z.boolean(), known: directoryEntry.array(),
   })),
 });

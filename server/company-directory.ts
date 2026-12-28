@@ -5,13 +5,13 @@ const normalize = (text: string) => text.normalize("NFKC").toLowerCase();
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
 
-export function directoryHint(rows: Iterable<{ entry: DirectoryEntry }>, saved: ReadonlySet<string>, text: string) {
+export function directoryHint(rows: Iterable<{ entry: DirectoryEntry }>, saved: ReadonlySet<string>, text: string, named = false) {
   const terms = new Set<string>();
   for (const { segment, isWordLike } of segmenter.segment(normalize(text))) {
     if (isWordLike && segment.length > 1) terms.add(segment);
   }
-  if (terms.size < 2) return;
-  let best = 1;
+  if (!terms.size) return;
+  let best = named ? 0 : 1;
   let candidate: DirectoryEntry | undefined;
   for (const { entry } of rows) {
     if (!isPublished(entry) || entry.online === false) continue;
@@ -24,12 +24,12 @@ export function directoryHint(rows: Iterable<{ entry: DirectoryEntry }>, saved: 
     }
     const score = subject + fields;
     if (score < best) continue;
-    candidate = score > best && subject && fields ? entry : undefined;
+    candidate = score > best && subject && (fields || named) ? entry : undefined;
     best = score;
   }
   if (candidate && !saved.has(candidate.target!)) {
     const profile = normalize(candidate.name + " " + candidate.capabilities[0]);
-    return { name: candidate.name, matched: [...terms].filter(word => profile.includes(word)) };
+    return { name: candidate.name, ...(named && { capability: candidate.capabilities[0] }), matched: [...terms].filter(word => profile.includes(word)) };
   }
 }
 

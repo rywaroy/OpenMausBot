@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { localIndex } from "./directory-sync.ts";
 import { directoryHint, searchLocal } from "./company-directory.ts";
 import { canonicalTarget, isPublished, publishedTarget, agentResult, type DirectoryEntry, type DirectoryQuery } from "../shared/company-directory.ts";
+import type { CallingAgent } from "./call-identity.ts";
 import type { Appointment } from "../shared/personal-plans.ts";
 import type { Mailbox, PeerAction } from "./peer-exchange.ts";
 import { z } from "zod";
@@ -90,7 +91,7 @@ export function directoryLink({ origin, cookie, people }: { origin: string; cook
       }
       return [...hints.values()];
     },
-    recordHint: (text: string) => directoryHint(index.rows.values(), index.savedFor(""), text),
+    recordHint: (text: string, named: boolean) => directoryHint(index.rows.values(), index.savedFor(""), text, named),
     mentionedPeople(text: string, namesake?: string) {
       const query = text.toLowerCase();
       const byName = new Map<string, NonNullable<DirectoryEntry["owner"]>[]>();
@@ -142,8 +143,8 @@ export function directoryLink({ origin, cookie, people }: { origin: string; cook
       });
       return [...services, ...colleagues];
     },
-    async query(peer: PublishedPeer, message: string, signal: AbortSignal, taskId?: string) {
-      const data = await request(AbortSignal.any([signal, AbortSignal.timeout(125_000)]), { botId: peer.botId, message, taskId });
+    async query(peer: PublishedPeer, message: string, signal: AbortSignal, taskId?: string, caller?: CallingAgent) {
+      const data = await request(AbortSignal.any([signal, AbortSignal.timeout(125_000)]), { botId: peer.botId, message, taskId, caller });
       const result = agentResult.parse(data);
       if (result.trace?.length) index.record(result.trace, taskId);
       return result;

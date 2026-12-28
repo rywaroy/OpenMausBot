@@ -23,6 +23,8 @@ it("suggests a unique public name only when the subject and a distinct field mat
   const saved = new Set<string>();
   expect(directoryHint(rows, saved, "Library loans and parking?")).toEqual({ name: "Library records", matched: ["library", "loans", "and"] });
   expect(directoryHint(rows, saved, "Library")).toBeUndefined();
+  expect(directoryHint(rows, saved, "Ada’s records", true)).toMatchObject({ name: entry.name, capability: entry.capabilities[0] });
+  expect(directoryHint(rows, saved, "Ada’s Library", true)).toBeUndefined();
   expect(directoryHint(rows, saved, "Library loans, venues")).toBeUndefined();
   saved.add(entry.target!);
   expect(directoryHint(rows, saved, "Library loans?")).toBeUndefined();

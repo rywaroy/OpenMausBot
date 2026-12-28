@@ -1,3 +1,4 @@
+import { callingAgent } from "./call-identity.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -16,7 +17,7 @@ export const invocation = z.object({
 const option = z.object({ key: text, label: text });
 const offer = z.object({ tool: text, args: z.record(z.string(), z.unknown()), options: z.array(option).min(1).max(64) });
 const source = z.string().regex(/^[a-f0-9]{24}$/);
-const task = z.object({ id, agent: source.optional(), capability: source.optional(), to: z.string().email(), mode, request: text, offer: offer.optional() });
+const task = z.object({ id, caller: callingAgent.optional(), agent: source.optional(), capability: source.optional(), to: z.string().email(), mode, request: text, offer: offer.optional() });
 const action = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("publish"), grants: z.array(z.object({ readers: z.array(z.string().email()), description: text, agent: source.optional(), agentName: text.optional(), id: source.optional(), direct: z.boolean().optional(), audience: z.enum(["department", "company", "people"]).optional(), departments: z.array(z.string()).optional() })) }),
   task.extend({ kind: z.literal("invoke") }),
@@ -30,6 +31,7 @@ export type PeerAction = z.infer<typeof action>;
 export type Option = z.infer<typeof option>;
 export type Exchange = z.infer<typeof task> & {
   from: string;
+  fromName?: string;
   expires: number;
   selected?: Option;
   approvals: string[];
@@ -112,7 +114,7 @@ export function createPeerExchange(dir: string) {
         a.capability ? g.direct && g.id === a.capability : !g.direct && (!a.agent || g.agent === a.agent));
       if (!available || (a.capability && a.offer) || tasks.some(x => x.id === a.id) || (a.mode !== "read") !== !!a.offer)
         return json(res, 403, { error: "Capability unavailable." });
-      tasks.push({ ...a, from: email, state: "pending", expires: Date.now() + 60000, approvals: [] });
+      tasks.push({ ...a, from: email, fromName: member.name, state: "pending", expires: Date.now() + 60000, approvals: [] });
     } else if (a) {
       const x = tasks.find(item => item.id === a.id && involved(item));
       if (!x) return json(res, 404, { error: "Unknown request." });
