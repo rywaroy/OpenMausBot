@@ -1,9 +1,10 @@
 // Keeps the open conversation's bot exchanges current: one read, then held reads while work goes on.
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { canonicalTarget, type DirectoryPage } from "../../shared/company-directory";
 import { personWrote } from "../../shared/person-wait";
 import { api } from "@/state/api";
 import type { Message } from "@/state/store";
-import { exchangeEnded, exchangesOf, type BotExchangeEntry, type JobRead } from "./bot-exchanges";
+import { exchangeEnded, exchangesOf, missingPublishedName, type BotExchangeEntry, type JobRead } from "./bot-exchanges";
 import { t } from "./i18n";
 
 /** The server holds a read at most this long (`JOB_WAIT_MAX_MS`). */
@@ -23,7 +24,41 @@ export function latestPersonTurn(messages: readonly Message[]): number | undefin
   return messages.findLast((message) => personWrote(message) && !message.id.startsWith("optimistic-"))?.at;
 }
 
-export function useBotExchanges(threadId: string | undefined, since: number | undefined, working: boolean): BotExchanges {
+function usePublishedNames(botId: string, job: JobRead | null) {
+  const targets = useMemo(() => {
+    const ids = job?.nodes.filter(missingPublishedName).map(node => canonicalTarget(node.botId));
+    return [...new Set(ids)].sort().join(",");
+  }, [job]);
+  const [found, setFound] = useState<{ botId: string; names: Map<string, string> }>();
+  useEffect(() => {
+    if (!targets) return;
+    const control = new AbortController();
+    const { signal } = control;
+    const wanted = new Set(targets.split(","));
+    const names = new Map<string, string>();
+    const path = `/api/bots/${encodeURIComponent(botId)}/directory?kind=published&limit=40`;
+    void (async () => {
+      let offset = 0;
+      while (!signal.aborted && wanted.size) {
+        const page = await api<DirectoryPage>(`${path}&offset=${offset}`, { signal, background: true });
+        if (signal.aborted || !page.entries.length) break;
+        const previousSize = names.size;
+        for (const entry of page.entries) {
+          if (!entry.target || !entry.name.trim()) continue;
+          const target = canonicalTarget(entry.target);
+          if (wanted.delete(target)) names.set(target, entry.name.trim());
+        }
+        if (names.size > previousSize) setFound({ botId, names: new Map(names) });
+        offset += page.entries.length;
+        if (offset >= page.total) break;
+      }
+    })().catch(() => {});
+    return () => control.abort();
+  }, [botId, targets]);
+  return found?.botId === botId ? found.names : undefined;
+}
+
+export function useBotExchanges(botId: string, threadId: string | undefined, since: number | undefined, working: boolean): BotExchanges {
   const key = threadId ? `${threadId}:${since ?? ""}` : "";
   const [read, setRead] = useState<{ key: string; job: JobRead } | null>(null);
   const latest = useRef(read);
@@ -68,7 +103,8 @@ export function useBotExchanges(threadId: string | undefined, since: number | un
 
   const teammate = t("chat.botExchange.teammate");
   const job = read?.key === key ? read.job : null;
-  const exchanges = useMemo(() => job ? exchangesOf(job, teammate) : [], [job, teammate]);
+  const names = usePublishedNames(botId, job);
+  const exchanges = useMemo(() => job ? exchangesOf(job, teammate, names) : [], [job, teammate, names]);
   return useMemo(() => ({ exchanges, stop }), [exchanges, stop]);
 }
 

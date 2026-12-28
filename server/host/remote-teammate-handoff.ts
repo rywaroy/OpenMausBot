@@ -94,7 +94,7 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
     const id = botId.slice(REMOTE_PREFIX.length);
     return deps.teammates.get(id) ?? deps.directory?.get(id);
   };
-  const nameOf = (botId: string) => teammateOf(botId)?.name ?? "Teammate";
+  const nameOf = (botId: string) => teammateOf(botId)?.name;
 
   let sent: Record<string, Sent> = {};
   let conversations: Record<string, Conversation> = {};
@@ -333,8 +333,8 @@ ${evidence}${next}` };
    * while that bot is still here. Its name for the result, or undefined when `readerBotId` may not read it. */
   function reportName(node: Pick<HandoffView, "botId">, parent: Pick<HandoffView, "botId"> | undefined, readerBotId?: string): string | undefined {
     if (!isRemoteBotId(node.botId) || !parent || (readerBotId !== undefined && readerBotId !== parent.botId) || !deps.botName(parent.botId)) return undefined;
-    return `${nameOf(node.botId)} (another server)`;
+    return `${nameOf(node.botId) ?? "Teammate"} (another server)`;
   }
 
-  return { coordinate, host, agents, resolve, reportName };
+  return { coordinate, host, agents, resolve, nameOf, reportName };
 }

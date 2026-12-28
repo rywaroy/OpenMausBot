@@ -49,6 +49,7 @@ const job = (nodes: JobNodeRead[], version = "v1") => ({ since: 5_000, version, 
 
 /** The job the server answers, by request: `GET .../job…` reads it, `POST .../stop` answers with `stop`. */
 let current = job([root(), handoff()]);
+let directory: (path: string) => unknown;
 let stop: () => unknown = () => ({ ok: true, outcome: "stopped" });
 const reads = () => fixture.api.mock.calls.filter(([path]) => String(path).includes("/job") && !String(path).endsWith("/stop"));
 const stops = () => fixture.api.mock.calls.filter(([path]) => String(path).endsWith("/stop"));
@@ -62,9 +63,11 @@ beforeEach(() => {
   fixture.load.mockReset();
   fixture.api.mockReset();
   current = job([root(), handoff()]);
+  directory = () => ({ entries: [], total: 0 });
   stop = () => ({ ok: true, outcome: "stopped" });
   fixture.api.mockImplementation(async (path: string, init?: { method?: string; signal?: AbortSignal }) => {
     if (path.endsWith("/stop")) return stop();
+    if (path.includes("/directory?")) return directory(path);
     // A held read is answered when the job changes; a test changes it and answers by rendering again.
     if (path.includes("wait=")) return new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
     return current;
@@ -109,6 +112,44 @@ describe("the bot exchange line", () => {
     expect(line()!.textContent).toBe("PepperEngineer·working…");
     expect(line()!.getAttribute("aria-label")).toBe("Open the exchange between Pepper and Engineer · working…");
     expect(host.querySelector("[data-bot-exchange-line]")!.getAttribute("role")).toBe("status");
+  });
+
+  it.each([
+    ["Inventory", "Inventory"],
+    ["remote-workspace-records", "A teammate"],
+  ])("shows the remote helper named %s in the line and the opened exchange", async (botName, expected) => {
+    const botId = "remote-workspace-records";
+    current = job([root(), handoff({ botId, botName, threadId: botId + ":chat-1" })]);
+    fixture.load.mockResolvedValue({ messages: [], activeLeafId: null });
+    render();
+    await settle();
+    expect(line()!.textContent).toBe(`Pepper${expected}·working…`);
+    flushSync(() => line()!.click());
+    await settle();
+    expect(host.querySelector("[data-chathead-pill]")?.textContent).toBe(`Pepper${expected}`);
+    expect(status()?.textContent).toContain(expected);
+    expect(host.textContent).not.toContain(botId);
+  });
+
+  it("resolves an ID-only job by exact directory target even after the exchange opens", async () => {
+    const botId = "remote-workspace-" + "a".repeat(64);
+    current = job([root(), handoff({ botId, botName: botId, threadId: botId + ":chat-1" })]);
+    const pending = Promise.withResolvers<unknown>();
+    directory = vi.fn(path => path.endsWith("offset=0")
+      ? { entries: [{ target: botId + "b", name: "Other" }], total: 2 }
+      : pending.promise);
+    fixture.load.mockResolvedValue({ messages: [], activeLeafId: null });
+    await openExchange();
+    const title = () => host.querySelector("[data-chathead-pill]")?.textContent;
+    expect(title()).toBe("PepperA teammate");
+    pending.resolve({ entries: [{ target: botId, name: "差旅财务" }], total: 2 });
+    await settle();
+    expect(title()).toBe("Pepper差旅财务");
+    expect(status()?.textContent).toContain("差旅财务");
+    flushSync(() => host.querySelector<HTMLButtonElement>("[data-exchange-back]")!.click());
+    expect(line()?.textContent).toContain("差旅财务");
+    expect(line()?.getAttribute("aria-label")).not.toContain(botId);
+    expect(directory).toHaveBeenCalledTimes(2);
   });
 
   it.each([

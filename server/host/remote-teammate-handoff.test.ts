@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createCoordinator, type Coordinator, type CoordinateBotsCall, type CoordinatorHost, type HandoffView } from "../coordinator.ts";
 import type { RemoteResult, RemoteTeammate } from "../remote-teammates.ts";
+import { createJobReader } from "../routes/jobs.ts";
+import { Store } from "../store.ts";
 import { directoryLink } from "../workspace-link.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { createRemoteHandoff, REMOTE_REWORK_MAX, remoteBotId, type RemoteHandoffContext, type RemoteHandoffDeps } from "./remote-teammate-handoff.ts";
@@ -72,6 +74,25 @@ const run = (s: ReturnType<typeof setup>, node: HandoffView, signal = new AbortC
   s.host.run(node, false, signal, { text: node.text, note: "", restartNote: "", turn: "first" });
 
 describe("remote teammate hand-off: list_bots and coordinate_bots", () => {
+  it("names published and configured teammates in the job without changing their addresses", async () => {
+    const target = "remote-workspace-records";
+    const directory = directoryLink({ origin: "local", cookie: "" }, undefined, async (_, body) => body
+      ? [{ key: "records", entry: { kind: "agent", target, name: "Inventory", capabilities: ["Lookup"] }, vectors: [] }]
+      : { version: "v1", model: "lexical", keys: ["records"] });
+    await directory.sync();
+    const { remote, coordinator, context } = setup({ directory });
+    const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
+    store.createBot(context.sender, { id: context.sender.id, threadId: context.address.threadId, seedMessages: false });
+    await remote.coordinate(call([target, REMOTE]), { ...context, directoryAllowed: true }, local);
+    const read = createJobReader({ store, coordinator, remoteBotName: remote.nameOf, groupThreadIsWorking: () => false });
+    const job = read(context.address.threadId, "job", 0, false, { thread: () => true });
+    expect(job?.nodes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ botId: context.sender.id, botName: "Chief" }),
+      expect.objectContaining({ botId: target, botName: "Inventory" }),
+      expect.objectContaining({ botId: REMOTE, botName: "Ada" }),
+    ]));
+  });
+
   it("lists each teammate on another server by its address here, with no key", () => {
     const { remote } = setup();
     const agents = remote.agents();

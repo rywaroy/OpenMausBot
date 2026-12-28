@@ -18,6 +18,7 @@ const SETTLE_MS = 150;
 export interface JobRouteDeps {
   store: Pick<Store, "bot" | "botByThread" | "groupByThread" | "taskByThread" | "groupTaskByThread" | "onChange">;
   coordinator: Pick<Coordinator, "job" | "node" | "stopHandoff">;
+  remoteBotName?(botId: string): string | undefined;
   /** Why this reader may not stop this conversation's work (a shared conversation's request is its asker's), or null. */
   stopRefusal?(auth: RequestAuth, threadId: string): string | null;
   groupThreadIsWorking(groupId: string, threadId: string): boolean;
@@ -29,7 +30,7 @@ export interface JobRouteDeps {
   recheckMs?: number;
 }
 
-type JobReaderDeps = Pick<JobRouteDeps, "store" | "groupThreadIsWorking" | "now"> & { coordinator: Pick<Coordinator, "job"> };
+type JobReaderDeps = Pick<JobRouteDeps, "store" | "groupThreadIsWorking" | "remoteBotName" | "now"> & { coordinator: Pick<Coordinator, "job"> };
 
 /** The job of one conversation, as `visible` may see it; null when there is no such conversation. */
 export function createJobReader(deps: JobReaderDeps) {
@@ -59,7 +60,7 @@ export function createJobReader(deps: JobReaderDeps) {
       activityOf: (row) => row.assignee.destination.groupId
         ? store.bot(row.assignee.botId)?.activity
         : store.taskByThread(row.assignee.botId, row.assignee.destination.threadId)?.activity,
-      nameOf: (botId) => store.bot(botId)?.name,
+      nameOf: (botId) => store.bot(botId)?.name ?? deps.remoteBotName?.(botId),
       titleOf: (row) => row.assignee.destination.groupId
         ? store.groupTaskByThread(row.assignee.destination.groupId, row.assignee.destination.threadId)?.title
         : store.taskByThread(row.assignee.botId, row.assignee.destination.threadId)?.title,

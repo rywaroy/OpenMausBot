@@ -1,3 +1,5 @@
+import { canonicalTarget } from "../../shared/company-directory";
+
 // The bots' exchanges under the person's latest request, read from the conversation's job.
 type Status = "queued" | "running" | "needs_input" | "waiting" | "resume" | "completed" | "failed" | "cancelled";
 
@@ -53,8 +55,18 @@ export function exchangeState(node: Pick<JobNodeRead, "status" | "outcome">, nee
   }
 }
 
+export function missingPublishedName({ botId, botName }: JobNodeRead) {
+  const target = canonicalTarget(botId);
+  return target.startsWith("remote-workspace-") && (!botName.trim() || canonicalTarget(botName.trim()) === target);
+}
+
 /** One per hand-off from one bot to another; a bot's own threads and room work are not exchanges. Open ones first. */
-export function exchangesOf(job: JobRead, teammate: string): BotExchangeEntry[] {
+export function exchangesOf(job: JobRead, teammate: string, publishedNames?: ReadonlyMap<string, string>): BotExchangeEntry[] {
+  const speaker = (node: JobNodeRead) => {
+    const { botId, botName } = node;
+    const name = missingPublishedName(node) ? publishedNames?.get(canonicalTarget(botId)) : botName.trim();
+    return { botId, name: name && name !== botId ? name : teammate };
+  };
   const byId = new Map(job.nodes.map((node) => [node.id, node]));
   const needsYou = new Set(job.needsInput.map((row) => row.id));
   const entries: BotExchangeEntry[] = [];
@@ -65,8 +77,8 @@ export function exchangesOf(job: JobRead, teammate: string): BotExchangeEntry[] 
     const state = exchangeState(node, needsYou.has(node.id));
     entries.push({
       id: node.id,
-      asker: parent ? { botId: parent.botId, name: parent.botName } : { name: teammate },
-      helper: { botId: node.botId, name: node.botName },
+      asker: parent ? speaker(parent) : { name: teammate },
+      helper: speaker(node),
       threadId: node.threadId,
       state,
       createdAt: node.createdAt,

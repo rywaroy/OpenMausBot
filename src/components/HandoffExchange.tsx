@@ -52,7 +52,7 @@ export function HandoffExchangeHost({ bot, children }: { bot: Bot; children: Rea
   const exchange = open?.chat === chat ? open.exchange : null;
   const since = useMemo(() => latestPersonTurn(bot.messages), [bot.messages]);
   const savedThreadId = isNewChatThread(bot.threadId) ? undefined : bot.threadId;
-  const current = useBotExchanges(savedThreadId, since, Boolean(bot.busy || bot.waitingForTeammates));
+  const current = useBotExchanges(bot.id, savedThreadId, since, Boolean(bot.busy || bot.waitingForTeammates));
   const covered = current.exchanges.some((entry) => entry.id === exchange?.id);
   const earlier = useEarlierExchange(savedThreadId, exchange?.id, exchange?.sentAt, covered);
   const exchanges = useMemo(() => earlier && !covered ? { ...current, exchanges: [...current.exchanges, earlier] } : current,
@@ -65,7 +65,7 @@ export function HandoffExchangeHost({ bot, children }: { bot: Bot; children: Rea
   );
 }
 
-export function HandoffExchangeView({ exchange: { asker, helper, threadId, id, endedAt }, onBack }: { exchange: HandoffExchange; onBack: () => void }) {
+export function HandoffExchangeView({ exchange: { asker, helper: initialHelper, threadId, id, endedAt }, onBack }: { exchange: HandoffExchange; onBack: () => void }) {
   const [transcript, dispatch] = useReducer(handoffTranscript, LOADING_TRANSCRIPT);
   const [load, setLoad] = useState(0);
   const reload = () => {
@@ -96,6 +96,7 @@ export function HandoffExchangeView({ exchange: { asker, helper, threadId, id, e
   }), [threadId]);
 
   const entry = use(BotExchangesContext).exchanges.find((candidate) => candidate.id === id);
+  const helper = entry?.helper.botId === initialHelper.botId ? { ...initialHelper, name: entry.helper.name } : initialHelper;
   const lines = useMemo(() => id === undefined ? null
     : exchangeLines(visibleMessages(transcript), { id, state: entry?.state ?? "working", finishedAt: entry?.finishedAt ?? endedAt }),
   [transcript, id, entry?.state, entry?.finishedAt, endedAt]);
