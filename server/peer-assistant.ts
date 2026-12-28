@@ -13,6 +13,7 @@ import { createSharing, fingerprint, withTools, type CapabilityHost, type Grant 
 import { invocation, type Exchange, type Mailbox, type Option } from "./peer-exchange.ts";
 import { redactSecretsInText } from "./redact.ts";
 
+type PeerCallStatus = "working" | "done" | "failed" | "pending";
 type Local = { thread: string; prompt?: string; state?: Exchange["state"]; peer?: string; params?: Record<string, unknown>[]; version?: string };
 
 export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullable<WorkspaceLink["exchange"]>; personLabel: WorkspaceLink["personLabel"] }) {
@@ -75,7 +76,8 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
     return available[selected.index];
   }
 
-  async function invoke(input: unknown, thread: string, directory?: ReturnType<typeof createDirectoryTurn>) {
+  async function invoke(input: unknown, thread: string, directory: ReturnType<typeof createDirectoryTurn> | undefined,
+    report: (id: string, agent: string, workspace: string, status: PeerCallStatus) => void) {
     const { target: idForTurn, mode, request } = invocation.parse(input);
     const target = directory?.personTargets.get(idForTurn);
     if (!directory || !target) return { error: "Use the exact @p- target from this turn's search for that person. If none matches, report the gap. Never construct an ID." };
@@ -97,7 +99,10 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
     }
     const caller = { agentId: personal().id, name: personal().name };
     const { people } = await exchange({ kind: "invoke", id, to, caller, agent, capability, request: redactSecretsInText(request), mode, offer });
-    const owner = deps.personLabel(people.find(p => p.id === to)!);
+    const person = people.find(p => p.id === to)!;
+    const owner = deps.personLabel(person);
+    const update = (status: PeerCallStatus) => report(id, directory.peerNames.get(idForTurn)!, [person.name, person.department].filter(Boolean).join(" · "), status);
+    update("working");
     if (mode === "propose") {
       local[id] = { thread };
       save();
@@ -106,16 +111,22 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
       await delay(1000);
       const x = (await exchange()).items.find(t => t.id === id);
       if (x?.state === "held") {
+        update("pending");
         local[id] = { thread, state: "held", peer: owner };
         save();
         return { pending: true, owner, instruction: "Only an approval request was sent. No tool has executed yet. State that approval is pending and the result will arrive here automatically. End your turn." };
       }
-      if (x?.state === "review") return { proposal: x.selected!.label, instruction: "PENDING. Say only that a possible option was found. Never say 已约好, 已安排 or confirmed. Both owners will be asked automatically." };
+      if (x?.state === "review") {
+        update("pending");
+        return { proposal: x.selected!.label, instruction: "PENDING. Say only that a possible option was found. Never say 已约好, 已安排 or confirmed. Both owners will be asked automatically." };
+      }
       if (x?.state === "done") {
+        update("done");
         if (mode === "read") directory.peers?.completed.push({ owner, request: x.request, result: x.result! });
         return { owner, result: x.result, source: peerReadGuidance };
       }
     }
+    update("failed");
     return { error: "The other personal agent did not respond in time." };
   }
 

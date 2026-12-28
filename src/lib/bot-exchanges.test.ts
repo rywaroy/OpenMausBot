@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { exchangeLines, exchangesOf, exchangeState, type JobNodeRead, type JobRead } from "./bot-exchanges";
 
 const node = (id: string, extra: Partial<JobNodeRead> = {}): JobNodeRead => ({
-  id, botId: "maestro", botName: "Maestro", threadId: "chat", status: "running", reply: "required", createdAt: 1_000, ...extra,
+  id, rootId: "root", botId: "maestro", botName: "Maestro", threadId: "chat", status: "running", reply: "required", createdAt: 1_000, ...extra,
 });
 const job = (nodes: JobNodeRead[], needsInput: string[] = []): JobRead =>
   ({ since: 0, version: "v1", nodes, needsInput: needsInput.map((id) => ({ id })) });

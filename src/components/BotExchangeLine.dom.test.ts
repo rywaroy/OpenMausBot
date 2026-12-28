@@ -37,12 +37,13 @@ vi.mock("./Avatar", () => ({
   InitialsAvatar: ({ initials }: { initials: string }) => createElement("span", { "data-avatar": initials }),
 }));
 import { ApiError } from "@/state/api";
+import { CompletedJobFlow } from "./AgentFlow";
 import { BotExchangeLine } from "./BotExchangeLine";
 import { HandoffExchangeHost } from "./HandoffExchange";
 
-const root = (): JobNodeRead => ({ id: "root", botId: "pepper", botName: "Pepper", threadId: "chat-1", status: "running", reply: "required", createdAt: 5_100 });
+const root = (): JobNodeRead => ({ id: "root", rootId: "root", botId: "pepper", botName: "Pepper", threadId: "chat-1", status: "running", reply: "required", createdAt: 5_100 });
 const handoff = (extra: Partial<JobNodeRead> = {}): JobNodeRead => ({
-  id: "h1", parentId: "root", botId: "engineer", botName: "Engineer", threadId: "work-1", status: "running", reply: "required",
+  id: "h1", rootId: "root", parentId: "root", botId: "engineer", botName: "Engineer", threadId: "work-1", status: "running", reply: "required",
   createdAt: 10_000, ...extra,
 });
 const job = (nodes: JobNodeRead[], version = "v1") => ({ since: 5_000, version, nodes, needsInput: [] });
@@ -90,7 +91,9 @@ const settle = async () => {
   flushSync(() => {});
 };
 const render = (shown: Bot = { ...pepper, busy: true }) => flushSync(() => view.render(createElement(HandoffExchangeHost, {
-  bot: shown, children: createElement("main", { "data-chat": "" }, createElement(BotExchangeLine), createElement("textarea")),
+  bot: shown, children: createElement("main", { "data-chat": "" },
+    shown.messages.map(m => createElement("div", { key: m.id, "data-mid": m.id }, createElement(CompletedJobFlow, { messageId: m.id }))),
+    createElement(BotExchangeLine), createElement("textarea")),
 })));
 const line = () => host.querySelector<HTMLButtonElement>("[data-bot-exchange]");
 const status = () => host.querySelector("[data-bot-exchange-status]");
@@ -131,6 +134,20 @@ describe("the bot exchange line", () => {
     expect(host.textContent).not.toContain(botId);
   });
 
+  it("opens the published agent’s calls in place of a local work transcript", async () => {
+    const botId = "remote-workspace-records";
+    current = job([root(), handoff({ botId, botName: "Inventory", threadId: botId + ":chat-1" })]);
+    render({ ...pepper, messages: [{ ...asked, agentFlow: [{ id: "h1", caller: "Pepper", status: "working", trace: [
+      { event: "execute", agent: "Inventory", depth: 1 },
+      { event: "execute", agent: "Warehouse", depth: 2 },
+    ] }] }] });
+    await settle();
+    flushSync(() => line()!.click());
+    await settle();
+    expect(fixture.load).not.toHaveBeenCalled();
+    expect(host.querySelector("[role=log]")?.textContent).toContain("Warehouse");
+  });
+
   it("resolves an ID-only job by exact directory target even after the exchange opens", async () => {
     const botId = "remote-workspace-" + "a".repeat(64);
     current = job([root(), handoff({ botId, botName: botId, threadId: botId + ":chat-1" })]);
@@ -163,12 +180,33 @@ describe("the bot exchange line", () => {
     expect(line()!.textContent).toBe(`PepperEngineer·${text}`);
   });
 
-  it("goes quiet once the bots are done: one read, nothing held, and no line left", async () => {
+  it("keeps the completed job in the transcript after the live line closes", async () => {
     current = job([{ ...root(), status: "completed" }, handoff({ status: "completed", finishedAt: 52_000 })]);
     render({ ...pepper, busy: false });
     await settle();
     expect(reads()).toHaveLength(1);
     expect(host.querySelector("[data-bot-exchange-line]")).toBeNull();
+    expect(host.querySelector("button[aria-expanded=false]")?.textContent).toContain("Pepper → Engineer");
+  });
+
+  it("keeps a previous coordinate_bots call with the first question after a follow-up and reopening", async () => {
+    current = job([{ ...root(), status: "completed" }, handoff({ status: "completed", finishedAt: 52_000 })]);
+    const activity: Message = { id: "call", role: "bot", kind: "activity", at: 10_000, requestMessageId: asked.id,
+      tool: { name: "mcp__agents__coordinate_bots", ok: true } };
+    const followUp = { ...asked, id: "p2", at: 60_000, text: "Thanks" };
+    const chat = { ...pepper, messages: [asked, activity, followUp] };
+    render({ ...pepper, messages: [asked, activity] });
+    await settle();
+    render(chat);
+    await settle();
+    expect(host.querySelector('[data-mid="p1"]')?.textContent).toContain("Pepper → Engineer");
+    expect(host.querySelector('[data-mid="p2"]')?.textContent).toBe("");
+    flushSync(() => view.render(null));
+    render(chat);
+    await settle();
+    expect(reads().at(-1)![0]).toBe("/api/threads/chat-1/job?since=5000");
+    expect(host.querySelector('[data-mid="p1"]')?.textContent).toContain("Pepper → Engineer");
+    expect(host.querySelector('[data-mid="p2"]')?.textContent).toBe("");
   });
 
   it.each([

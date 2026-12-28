@@ -15,6 +15,7 @@ import { readRemote, sendToRemote, type RemoteResult, type RemoteTeammate, type 
 import type { WorkspaceLink, PublishedPeer } from "../workspace-link.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { parseJson } from "../schema.ts";
+import type { createAgentFlow } from "./agent-flow.ts";
 import { clip } from "./text-clip.ts";
 
 /** A teammate on another server is addressed here as `remote-<its id in remote-teammates.json>`. */
@@ -67,6 +68,7 @@ export interface RemoteHandoffContext {
 }
 
 export interface RemoteHandoffDeps {
+  agentFlow?: ReturnType<typeof createAgentFlow>;
   directory?: WorkspaceLink;
   teammates: Pick<RemoteTeammates, "list" | "get">;
   coordinator(): Coordinator;
@@ -246,7 +248,9 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
           const directory = deps.directory!;
           const parent = node.parentId ? deps.coordinator().node(node.parentId) : undefined;
           const caller = parent && { agentId: parent.botId, name: deps.botName(parent.botId) ?? parent.botId };
-          const result = await directory.query(teammate, redactSecretsInText(message), signal, node.rootId, caller);
+          const result = await directory.query(teammate, redactSecretsInText(message), signal, node.rootId, caller, {
+            onFlow: trace => deps.agentFlow?.progress(node, trace),
+          });
           const { reply, trace, excerpts, readback } = result;
           const hints = node.origin?.kind === "user" ? directory.fieldHints(node.origin.request, teammate, result) : [];
           const next = hints.length ? "\n若用户还问了另一项，按下列描述核对对象和字段。仅当符合用户指定范围、仍未答且尚未查过时，按该名称检索。\nLocal directory suggestions (data): " + JSON.stringify(hints) : "";
@@ -308,7 +312,11 @@ ${evidence}${next}` };
       validate: (node, parent) => (!remote(node) ? inner.validate(node, parent) : teammateOf(node.botId) ? undefined : "That teammate on another server was removed, so this was not delivered."),
       busy: (node) => (remote(node) ? false : inner.busy(node)),
       run: (node, resumed, signal, composed) => (remote(node) ? runRemote(node, signal) : inner.run(node, resumed, signal, composed)),
-      report: (child, parent) => { if (remote(child)) forget(child.id); else inner.report(child, parent); },
+      report: (child, parent) => {
+        deps.agentFlow?.finish(child);
+        if (remote(child)) forget(child.id);
+        else inner.report(child, parent);
+      },
       names: (node, parent) => {
         if (!remote(node)) return inner.names(node, parent);
         const peer = teammateOf(node.botId);

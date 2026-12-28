@@ -99,6 +99,12 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   };
   await send(owner.id, owner.threadId);
   await expect.poll(() => history(url, owner.threadId), { timeout: hostTimeout(15_000) }).toContain("Owner received HANDBOOK-RESULT, another person, 停止尝试此来源, 停止尝试此来源, 停止尝试此来源, Keep the private lookup local, Same search");
+  const { messages } = JSON.parse(await history(url, owner.threadId));
+  expect(messages.find((row: { text?: string }) => row.text === "LOOKUP-JOB").agentFlow).toMatchObject([
+    { trace: [{ matches: ["Handbook"] }] },
+    { trace: [{ matches: [] }] },
+    { caller: expect.any(String), status: "done", trace: [{ event: "execute", agent: "Handbook" }] },
+  ]);
   await send(other.id, other.activeTaskId);
   await expect.poll(() => history(url, other.activeTaskId), { timeout: hostTimeout(15_000) }).toContain("Specialist received HANDBOOK-RESULT");
   const turns = readFileSync(plan + ".evidence.jsonl", "utf8").trim().split("\n");
@@ -109,6 +115,10 @@ it("discovers a published service, returns a private lookup to the Personal Agen
   const agenda = Array.from({ length: 20 }, (_, i) => "Agenda item " + i + " for review").join("\n");
   await send(owner.id, owner.threadId, "MIXED-JOB: Check Robin's entry. " + agenda + "\nSeparately, retrieve the entry from my own journal.");
   await expect.poll(() => history(url, owner.threadId), { timeout: hostTimeout(15_000) }).toContain("My entry: MY-ENTRY, Keep the private lookup local");
+  const next = JSON.parse(await history(url, owner.threadId)).messages;
+  expect(next.find((row: { text?: string }) => row.text === "LOOKUP-JOB").agentFlow).toEqual(messages.find((row: { text?: string }) => row.text === "LOOKUP-JOB").agentFlow);
+  const mixed = next.find((row: { text?: string }) => row.text?.startsWith("MIXED-JOB"));
+  expect(mixed.agentFlow.at(-1)).toMatchObject({ status: "done", trace: [{ event: "execute", agent: "Other" }] });
   await send(owner.id, owner.threadId, "EMPTY-JOB: Retrieve an old invoice from my own journal.");
   await expect.poll(() => history(url, owner.threadId), { timeout: hostTimeout(15_000) }).toContain("My lookup: This lookup returned no match.");
   expect(await history(url, owner.threadId)).not.toContain("UNRELATED-CONTENT");
@@ -218,6 +228,31 @@ it("restricts published capabilities and requires two distinct owner approvals",
   expect((await mailbox(ada())).items.at(-1)?.result).toBe("Confirmed");
   await ming({ kind: "publish", grants: [] });
   expect((await ada({ ...order, id: crypto.randomUUID() })).status).toBe(403);
+
+  await ming({ kind: "publish", grants: [{ agent: capability, agentName: "Planner", description: "Progress", readers: [contacts[0]!.email] }] });
+  const reader = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true }, [], undefined, undefined, (_, dir) => {
+    writeFileSync(join(dir, "company-link.json"), JSON.stringify({ origin, cookie: cookieName + "=" + tokens[0], people: true }));
+  });
+  onTestFinished(() => reader.close());
+  const url = reader.info.url;
+  const { bots } = await (await fetch(url + "/api/bots?messages=0")).json() as { bots: { id: string; threadId: string; defaultBot?: unknown }[] };
+  const assistant = bots.find(b => b.defaultBot)!;
+  writeFileSync(join(reader.info.dataDir, "room-plan.json"), JSON.stringify({
+    [assistant.id]: { script: [{ key: "read", match: ["PEER-JOB"], steps: [
+      { tool: "search_directory", arguments: { kind: "person", query: "小明" }, capture: { peer: "(@p-[a-f0-9]+)" } },
+      { tool: "use_capability", arguments: { target: "{{peer}}", request: "Progress report" } },
+    ], reply: "PEER-ANSWER" }] },
+  }));
+  await fetch(url + "/api/bots/" + assistant.id + "/messages", { method: "POST",
+    headers: { origin: url, "content-type": "application/json" }, body: JSON.stringify({ text: "PEER-JOB 小明", threadId: assistant.threadId }) });
+  const sent = async () => (await mailbox(ming())).items.find(item => item.request === "Progress report");
+  await expect.poll(sent, { timeout: hostTimeout(10000) }).toBeDefined();
+  await ming({ kind: "result", id: (await sent())!.id, result: "Report received" });
+  const transcript = async () => (await fetch(url + "/api/threads/" + assistant.threadId + "/messages")).text();
+  await expect.poll(transcript, { timeout: hostTimeout(10000) }).toContain("PEER-ANSWER");
+  const original = JSON.parse(await transcript()).messages.find((row: { text?: string }) => row.text === "PEER-JOB 小明");
+  expect(original.agentFlow.at(-1)).toMatchObject({ status: "done", trace: [{ event: "execute", agent: "Planner", workspace: "小明" }] });
+  await ming({ kind: "publish", grants: [] });
 
   const forms = await startFakeHttpMcp({ tools: [
     { name: "submit", inputSchema: { type: "object", properties: { owner: { type: "string" } } } },
@@ -458,13 +493,18 @@ it("routes published agents across workspaces with a directory that hosts no age
   });
   expect(forged.status).toBe(400);
   const sender = { agentId: "personal", name: "Assistant" };
-  const ask = () => caller.query(source, "REQUEST " + lookup + " " + verifier, AbortSignal.timeout(30000), "shared", sender);
+  const progress: string[][] = [];
+  const ask = () => caller.query(source, "REQUEST " + lookup + " " + verifier, AbortSignal.timeout(30000), "shared", sender, {
+    onFlow: trace => progress.push(trace.map(event => event.agent)),
+  });
   expect(await ask()).toMatchObject({ reply: "SOURCE-OK", trace: [
     { workspace: "Studio", agent: "Source", depth: 1, event: "execute" },
     { workspace: "Ada", agent: "Lookup", depth: 2, event: "execute" },
     { workspace: "Ada", matches: ["Verifier"] },
     { workspace: "Lee", agent: "Verifier", depth: 3, event: "execute" },
   ] });
+  expect(progress[0]).toEqual(["Source", "Lookup"]);
+  expect(progress.at(-1)).toEqual(["Source", "Lookup", "Lookup", "Verifier"]);
   expect((await ask()).reply).toContain("already delegated");
   const identities = audit.calls.map(c => (c as { _meta: Record<string, unknown> })._meta["openmausbot.dev/identity"]);
   const path = [sender, ...workspaces.map(({ botId }, i) => ({ agentId: botId, name: ["Source", "Lookup", "Verifier"][i] }))];

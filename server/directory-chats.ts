@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { ChatContext, DirectoryThread, SavedAgent } from "../shared/company-directory.ts";
+import type { ChatContext, DirectoryThread, DirectoryTurn, SavedAgent } from "../shared/company-directory.ts";
 import type { ServerFrame } from "../shared/wire.ts";
 import { redactSecretsInPrefix, redactSecretsInText } from "../shared/redact.ts";
 import type { RouteContext } from "./routes/pass.ts";
@@ -36,6 +36,9 @@ export function directoryChats(db: DatabaseSync): ChatHandler {
       firstId INTEGER PRIMARY KEY REFERENCES chat_turns(id) ON DELETE CASCADE,
       title TEXT, pinned INTEGER DEFAULT 0, archivedAt INTEGER
     );
+    CREATE TABLE IF NOT EXISTS chat_flows (
+      turnId INTEGER PRIMARY KEY REFERENCES chat_turns(id) ON DELETE CASCADE, flow TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS chat_pins (viewer TEXT, target TEXT, PRIMARY KEY(viewer, target));
   `);
   const threads = db.prepare(`
@@ -47,9 +50,10 @@ export function directoryChats(db: DatabaseSync): ChatHandler {
     JOIN chat_turns first ON first.id = latest.start JOIN chat_turns last ON last.id = latest.end
     LEFT JOIN chat_thread_settings settings ON settings.firstId = first.id
     ORDER BY last.id DESC`);
-  const turns = db.prepare("SELECT id, at, message, reply FROM chat_turns WHERE viewer=? AND target=? AND threadId=? ORDER BY id");
+  const turns = db.prepare("SELECT id, at, message, reply, flow FROM chat_turns LEFT JOIN chat_flows ON turnId=id WHERE viewer=? AND target=? AND threadId=? ORDER BY id");
   const recent = db.prepare("SELECT message, reply FROM chat_turns WHERE viewer=? AND target=? AND threadId=? AND reply IS NOT NULL ORDER BY id DESC LIMIT 12");
-  const pending = new Map<string, { id: number; text: string }>();
+  type PendingTurn = Pick<DirectoryTurn, "id" | "flow"> & { text: string };
+  const pending = new Map<string, PendingTurn>();
 
   return async function chat(ctx: RouteContext, company: WorkspaceLink, notify: NotifyChat): Promise<void> {
     const { res, json, method, auth, url } = ctx;
@@ -89,8 +93,9 @@ export function directoryChats(db: DatabaseSync): ChatHandler {
     if (input.action === "history") {
       const rows = turns.all(...scope);
       const active = pending.get(key);
-      if (active) rows.at(-1)!.partial = active.text;
-      return json(res, 200, rows);
+      return json(res, 200, rows.map(({ flow, ...row }) => active && active.id === row.id
+        ? { ...row, partial: active.text, flow: active.flow }
+        : { ...row, flow: flow ? JSON.parse(String(flow)) : undefined }));
     }
     if (input.action === "read") {
       db.prepare("UPDATE chat_turns SET unread=0 WHERE viewer=? AND target=? AND threadId=? AND id<=?").run(...scope, input.through);
@@ -129,20 +134,32 @@ export function directoryChats(db: DatabaseSync): ChatHandler {
     }
     const message = redactSecretsInText(input.message);
     const id = Number(db.prepare("INSERT INTO chat_turns(viewer,target,threadId,at,message) VALUES (?,?,?,?,?)").run(...scope, Date.now(), message).lastInsertRowid);
-    const turn = { id, text: "" };
+    const turn: PendingTurn = { id, text: "" };
     pending.set(key, turn);
     changed();
     let raw = "";
-    void company.query(peer, message, AbortSignal.timeout(125000), randomUUID(), undefined, history, chunk => {
-      raw += chunk;
-      const text = redactSecretsInPrefix(raw);
-      const offset = text.startsWith(turn.text) ? turn.text.length : 0;
-      turn.text = text;
-      notify({ kind: "directory.chat", viewer, update: { target: agent.id, threadId: input.threadId, id, offset, delta: text.slice(offset) } });
+    void company.query(peer, message, AbortSignal.timeout(125000), randomUUID(), undefined, {
+      history,
+      onText(chunk) {
+        raw += chunk;
+        const text = redactSecretsInPrefix(raw);
+        const offset = text.startsWith(turn.text) ? turn.text.length : 0;
+        turn.text = text;
+        notify({ kind: "directory.chat", viewer, update: { target: agent.id, threadId: input.threadId, id, offset, delta: text.slice(offset) } });
+      },
+      onFlow(trace) {
+        if (trace.length === 1) return;
+        turn.flow = { trace };
+        notify({ kind: "directory.chat", viewer, flow: { target: agent.id, threadId: input.threadId, id, entry: turn.flow } });
+      },
     })
       .then(result => db.prepare("UPDATE chat_turns SET reply=?, unread=1 WHERE id=?").run(redactSecretsInText(result.reply), id))
       .catch(error => console.warn("Directory chat failed", error.message))
-      .finally(() => { pending.delete(key); changed(); });
+      .finally(() => {
+        pending.delete(key);
+        if (turn.flow) db.prepare("INSERT INTO chat_flows VALUES (?,?)").run(id, JSON.stringify(turn.flow));
+        changed();
+      });
     return json(res, 202, { id });
   };
 }

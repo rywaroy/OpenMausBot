@@ -57,7 +57,7 @@ export function agentDirectory(deps: {
     kind: "agent", name: p.name, owner: p.workspace, target: p.target, capabilities: p.capabilities, online: p.online,
   });
 
-  async function request(email: string | undefined, people: boolean, url: URL, body: unknown, abort: AbortSignal, onText?: (delta: string) => void) {
+  async function request(email: string | undefined, people: boolean, url: URL, body: unknown, abort: AbortSignal, send?: (event: unknown) => void) {
     const members = readMembers();
     const visible = providers(email, members);
     if (url.searchParams.has("index") || url.searchParams.has("directory")) {
@@ -81,6 +81,9 @@ export function agentDirectory(deps: {
     }
     const signal = AbortSignal.any([abort, task.deadline]);
     const trace: CollaborationEvent[] = [];
+    const progress = () => {
+      if (trace.length > 1 && url.searchParams.has("flow")) send?.(trace);
+    };
     const principal = email ? members.find(m => m.email === email) ?? { email, name: email } : localOwner;
     async function execute(target: string, message: string, ancestors: string[], previous?: CallIdentity["executor"]): Promise<AgentReply> {
       signal.throwIfAborted();
@@ -96,6 +99,7 @@ export function agentDirectory(deps: {
       const event = { agent: agent.name, workspace: agent.workspace?.name, depth, target };
       const execution: CollaborationEvent = { ...event, event: "execute" };
       trace.push(execution);
+      progress();
       const path = [...ancestors, target];
       const entries = visible.filter(p => p.online && !path.includes(p.target)).map(entry);
       const executor = { workspaceId: agent.workspace?.email ?? "local", agentId: agent.botId, name: agent.name };
@@ -112,10 +116,11 @@ export function agentDirectory(deps: {
       const published = () => providers(email).some(p => p.target === target && p.revision === agent.revision);
       const help: Assistance = {
         known: entries.filter(e => agent.saved.has(e.target!)),
-        onText: depth === 1 && onText ? delta => { if (published()) onText(delta); } : undefined,
+        onText: depth === 1 && send && url.searchParams.get("flow") !== "only" ? delta => { if (published()) send(delta); } : undefined,
         find: async query => {
           const page = await index.search(entries, directoryQuery.parse({ query, semantic: true, limit: 6 }), agent.saved);
           trace.push({ ...event, event: page.entries.some(e => e.similarity !== undefined) ? "semantic" : "keyword", matches: page.entries.map(e => e.name) });
+          progress();
           return page.entries;
         },
         ask: async (id, question) => {
@@ -131,6 +136,10 @@ export function agentDirectory(deps: {
         : await deps.agents!.run(job, help, signal);
       if (!published()) throw new ServiceError(404, "Publication changed.");
       if (reply.readback) execution.readback = reply.readback;
+      if (depth > 1) {
+        execution.finished = true;
+        progress();
+      }
       return reply;
     }
     const reply = await execute(publishedTarget(input.botId), input.message, []);

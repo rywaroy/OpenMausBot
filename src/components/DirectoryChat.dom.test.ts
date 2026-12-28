@@ -62,6 +62,7 @@ it("streams a saved agent follow-up and manages its conversations from the share
   await act(async () => root.render(createElement(Workspace)));
   await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Guide · Ada"]')!.click());
   expect(host.querySelector("main")?.textContent).toContain("First answer");
+  expect(host.querySelector('[role="log"] button[aria-expanded="false"]')?.textContent).toContain("You → Guide");
   const field = host.querySelector("textarea")!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Follow-up");
@@ -70,13 +71,20 @@ it("streams a saved agent follow-up and manages its conversations from the share
   await act(async () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
   expect(sent).toEqual([{ action: "send", target, threadId, message: "Follow-up" }]);
   const requests = vi.mocked(api).mock.calls.length;
+  const entry: NonNullable<DirectoryTurn["flow"]> = { trace: [
+    { event: "execute", agent: "Guide", depth: 1 },
+    { event: "keyword", agent: "Guide", depth: 1, matches: ["Editor", "Writer"] },
+    { event: "execute", agent: "Editor", depth: 2 },
+  ] };
+  await act(async () => publishLiveFrame({ kind: "directory.chat", flow: { target, threadId, id: 2, entry } }));
+  expect(host.querySelector('[role="log"] li:last-child')?.textContent).toContain("Editor");
   await act(async () => publishLiveFrame({ kind: "directory.chat", update: { target, threadId, id: 2, offset: 0, delta: "Second" } }));
   expect(host.querySelector("main")?.textContent).toContain("Second");
   expect(host.querySelector("main")?.textContent).not.toContain("Second answer");
   await act(async () => publishLiveFrame({ kind: "directory.chat", update: { target, threadId, id: 2, offset: 6, delta: " answer" } }));
   expect(host.querySelector("main")?.textContent).toContain("Second answer");
   expect(vi.mocked(api).mock.calls.length).toBe(requests);
-  turns[1] = { ...turns[1], reply: "Second answer" };
+  turns[1] = { ...turns[1], reply: "Second answer", flow: entry };
   await act(async () => publishLiveFrame({ kind: "directory.chat" }));
   expect(host.querySelector("main")?.textContent).toContain("Second answer");
   const click = (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click());
@@ -91,6 +99,10 @@ it("streams a saved agent follow-up and manages its conversations from the share
   await click(menu);
   await click(`[data-menu-key="thread:${threadId}"]`);
   expect(host.querySelector("main")?.textContent).toContain("Second answer");
+  const summary = host.querySelectorAll<HTMLButtonElement>('[role="log"] button[aria-expanded="false"]')[1];
+  expect(summary.textContent).toContain("Guide → Editor");
+  await act(async () => summary.click());
+  expect(host.querySelector('[role="log"] ol')?.textContent).toContain("Writer");
   await click(menu);
   await click('[data-menu-key="archive-thread"]');
   expect(host.querySelector('[role="log"]')?.textContent).not.toContain("Second answer");

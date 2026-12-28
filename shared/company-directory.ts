@@ -40,11 +40,12 @@ export const agentReply = z.object({
 });
 export type AgentReply = z.infer<typeof agentReply>;
 
-const collaborationEvent = z.object({
+export const collaborationEvent = z.object({
   workspace: z.string().optional(),
   target: z.string().optional(),
   agent: z.string(),
   depth: z.number().int().positive(),
+  finished: z.boolean().optional(),
   readback: readback.optional(),
   event: z.enum(["execute", "semantic", "keyword"]),
   matches: z.array(z.string()).optional(),
@@ -79,6 +80,7 @@ export interface SavedAgent {
 export interface DirectoryTurn {
   id: number;
   partial?: string;
+  flow?: import("../packages/phone-protocol/src/agent-flow.ts").AgentFlowEntry;
   message: string;
   reply: string | null;
   at: number;

@@ -38,6 +38,7 @@ it("chats with a saved agent directly and keeps follow-ups in the selected threa
   onTestFinished(() => provider.close());
   const { bot } = await runControlOmb(["new-bot", "--name", "Guide", "--url", provider.info.url]) as { bot: { id: string } };
   const { bot: second } = await runControlOmb(["new-bot", "--name", "Editor", "--url", provider.info.url]) as { bot: { id: string } };
+  const editor = "remote-workspace-" + fingerprint([publisher, second.id]);
   for (const item of [bot, second]) {
     const url = provider.info.url;
     const response = await fetch(url + "/api/bots/" + item.id + "/publication", {
@@ -79,7 +80,7 @@ it("chats with a saved agent directly and keeps follow-ups in the selected threa
     expect(first.update.delta.length).toBeGreaterThan(0);
     expect(first.update.delta.length).toBeLessThan(reply.length);
     expect((await history(threadId)).at(-1)).toMatchObject({ reply: null, partial: first.update.delta });
-    await events.until(frame => frame.kind === "directory.chat" && !frame.update && frame.seq > first.seq, hostTimeout(15000));
+    await events.until(frame => frame.kind === "directory.chat" && !frame.update && !frame.flow && frame.seq > first.seq, hostTimeout(15000));
     expect(events.frames.filter(frame => frame.update?.id === id).map(frame => frame.update.delta).join("")).toBe(reply);
     expect((await history(threadId)).at(-1)?.reply).toBe(reply);
   }
@@ -90,6 +91,21 @@ it("chats with a saved agent directly and keeps follow-ups in the selected threa
   await ask(first, "FOLLOW-UP", "REMEMBERED");
   const other = randomUUID();
   await ask(other, "FOLLOW-UP", "NEW-THREAD");
+  writeFileSync(join(provider.info.dataDir, "answers.json"), JSON.stringify({
+    "CHECKED-OK": ["NEW", "-THREAD"],
+    "REVIEW-NOW": "CHECKED-OK",
+    "Editor": JSON.stringify({ action: "ask", id: editor, question: "REVIEW-NOW" }),
+    "COLLABORATE": JSON.stringify({ action: "find", query: "Editor" }),
+  }));
+  await ask(other, "COLLABORATE", "NEW-THREAD");
+  const flow = (await history(other)).at(-1)?.flow;
+  expect(flow?.trace).toMatchObject([
+    { event: "execute", agent: "Guide" },
+    { matches: ["Editor"], agent: "Guide" },
+    { event: "execute", agent: "Editor", depth: 2, finished: true },
+  ]);
+  expect(events.frames.some(frame => frame.flow?.threadId === other && frame.flow.entry.trace.length === 2)).toBe(true);
+  expect(JSON.stringify(flow)).not.toContain(editor);
   const [agent] = await list();
   expect(agent.threads).toHaveLength(2);
   expect(agent.threads[1]).toMatchObject({ threadId: first, unread: true });
@@ -101,7 +117,6 @@ it("chats with a saved agent directly and keeps follow-ups in the selected threa
   expect((await post({ action: "send", threadId: first, message: "FOLLOW-UP" })).status).toBe(404);
   await save(true);
   expect((await history(first)).map(turn => turn.reply)).toEqual(["BLUE-ANSWER", "REMEMBERED"]);
-  const editor = "remote-workspace-" + fingerprint([publisher, second.id]);
   await save(true, editor);
   await post({ action: "pin", target: editor, pinned: true });
   expect((await list())[0]).toMatchObject({ id: editor, pinned: true, threads: [] });

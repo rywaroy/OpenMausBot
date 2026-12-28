@@ -42,6 +42,7 @@ export function publishedAlias(target: string) {
 export function createDirectoryTurn(directRequest?: string, peers?: PeerLookups) {
   const targets = new Map<string, string>();
   const discovered = new Map<string, string>();
+  const peerNames = new Map<string, string>();
   let selected: Map<string, string> | undefined;
   const refusals = new Map<string, Set<string>>();
   const localOnly = new Set<string>();
@@ -63,10 +64,11 @@ export function createDirectoryTurn(directRequest?: string, peers?: PeerLookups)
     }
     const id = "@p-" + createHash("sha256").update(entry.target).digest("hex").slice(0, 10);
     people.set(id, entry.target);
+    peerNames.set(id, entry.name);
     return { ...entry, target: id };
   }
   return {
-    alias, targets, directRequest, peers,
+    alias, targets, directRequest, peers, peerNames,
     async checkPrivateTask(id: string, task: string, approve: () => Promise<boolean>) {
       const rejected = refusals.get(id) ?? new Set<string>();
       const text = normalizeTask(task);
@@ -110,4 +112,18 @@ export function createDirectoryTurn(directRequest?: string, peers?: PeerLookups)
       return { ...page, entries: page.entries.map(entry => present(entry, discovered)), otherNames: otherNames?.length ? otherNames : undefined, reused: !!previous, repeated };
     },
   };
+}
+
+export async function lookupDirectory(directory: ReturnType<typeof createDirectoryTurn>, input: DirectoryQuery, link: WorkspaceLink, owner: string) {
+  const query = { ...input, kind: owner ? "published" as const : input.kind, limit: 6, suggestNames: true };
+  const page = await directory.search(query, () => link.search(query, false, owner));
+  if (owner || !(input.owner || (input.kind === "person" && input.query))) return page;
+  const name = page.entries[0]?.owner?.name;
+  if (input.kind === "person" && page.total > 1 && name && page.entries.every(e => e.owner?.name === name)
+    && directory.directRequest && directory.peers?.people.length === 0) {
+    directory.peers.people = link.mentionedPeople(directory.directRequest, name);
+  }
+  const email = input.owner ?? (page.total === 1 ? page.entries[0]?.owner?.email : undefined);
+  const shared = directory.forPerson(email ? link.sharedBy(email) : []);
+  return { ...page, shared, ambiguous: page.total > 1 && !email };
 }

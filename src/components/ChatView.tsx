@@ -17,9 +17,7 @@ import { computerStartLine, useScreensWhile } from "@/lib/computer-start";
 import { rememberComputerPanelOpen } from "@/lib/computer-panel-focus";
 import { useCaptionChrome } from "@/components/DesktopCapabilities";
 import {
-  api,
-  currentTaskBot,
-  formatTime,
+  api, currentTaskBot, formatTime,
   openThread,
   visibleMessages,
   type Bot,
@@ -83,6 +81,7 @@ import { CitationSelectionToolbar, SentCitations } from "./CitationUI";
 import { SpeakButton, speakReady } from "./SpeakButton";
 import { CallOverlay } from "./CallView";
 import { LiveCallBar } from "./LiveCallBar";
+import { AgentFlow, CompletedJobFlow } from "./AgentFlow";
 import { BotExchangeLine } from "./BotExchangeLine";
 import { LiveCallChip } from "./LiveCallPill";
 import { effectivePlace, type EffectivePlace } from "@/lib/place";
@@ -591,6 +590,7 @@ const MessagesList = memo(function MessagesList({
             {divider}
             {m.automation && prev?.automation?.runId !== m.automation.runId && <AutomationCaption message={m} line={m.automation} botId={botId} />}{m.inbox && <InboxCaption message={m} />}
             <StreamingReplyContext value={isLiveReply(m)}>{row}</StreamingReplyContext>{m.role === "bot" && m.kind === "text" && <PublishedSiteCards message={m} />}{m.inbox?.answers && <InboxAnswers message={m} />}{m.inbox && <InboxCardSlot threadId={threadId} messageId={m.id} />}{m.setupOffer && <SetupOffer botId={botId} threadId={threadId} message={m} transcript={transcript} />}{m.savedSteps && <SavedStepsChip botId={botId} message={m} />}
+            {m.agentFlow ? <AgentFlow entries={m.agentFlow} active={m.requestPending} /> : m.role === "user" && <CompletedJobFlow messageId={m.id} />}
           </div>
         );
       })}

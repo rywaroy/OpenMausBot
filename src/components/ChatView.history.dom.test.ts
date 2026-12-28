@@ -21,6 +21,12 @@ it("marks every row above the person's newest message as earlier, and shows them
     id: `m${index}`, parentId: index > 0 ? `m${index - 1}` : undefined, role: index % 2 === 0 ? "bot" : "user",
     kind: "text", text: `Message ${index}`, at: 1_000 + index,
   }));
+  messages[1].agentFlow = [{ caller: "Pepper", status: "done", trace: [
+    { event: "execute", agent: "Editor", depth: 1 },
+    { event: "semantic", agent: "Editor", depth: 1, matches: ["Proofreader", "Designer"] },
+    { event: "execute", agent: "Proofreader", depth: 2 },
+    { event: "execute", agent: "Reviewer", depth: 2 },
+  ] }];
   const bot: Bot = {
     id: "pepper", threadId: "pepper-thread", name: "Pepper", title: "", description: "", color: "green",
     notifications: true, unread: false, busy: false, messages, activeLeafId: messages.at(-1)?.id,
@@ -46,6 +52,14 @@ it("marks every row above the person's newest message as earlier, and shows them
 
   await act(async () => root.render(createElement(BotEditorStore, { value, children: createElement(ChatView, { bot }) })));
 
+  const flow = host.querySelector<HTMLButtonElement>('[data-mid="m1"] button[aria-expanded="false"][aria-controls]')!;
+  expect(flow.textContent).toContain("Pepper → Editor → Proofreader · Editor → Reviewer");
+  expect(flow.textContent).not.toContain("Designer");
+  await act(async () => flow.click());
+  const steps = document.getElementById(flow.getAttribute("aria-controls")!)!.querySelectorAll("li");
+  expect(steps[1].textContent).toContain("Designer");
+  expect(steps[3].textContent).toContain("Editor");
+  expect(steps[3].textContent).not.toContain("Proofreader");
   const style = document.createElement("style");
   style.textContent = readFileSync("src/hierarchy.css", "utf8");
   document.head.append(style);

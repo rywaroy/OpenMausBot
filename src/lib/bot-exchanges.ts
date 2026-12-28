@@ -1,11 +1,11 @@
 import { canonicalTarget } from "../../shared/company-directory";
 
-// The bots' exchanges under the person's latest request, read from the conversation's job.
 type Status = "queued" | "running" | "needs_input" | "waiting" | "resume" | "completed" | "failed" | "cancelled";
 
 /** The fields of `GET /api/threads/:id/job` the line reads. */
 export interface JobNodeRead {
   id: string;
+  rootId: string;
   parentId?: string;
   botId: string;
   botName: string;

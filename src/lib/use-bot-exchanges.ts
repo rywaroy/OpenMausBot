@@ -1,6 +1,7 @@
 // Keeps the open conversation's bot exchanges current: one read, then held reads while work goes on.
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { canonicalTarget, type DirectoryPage } from "../../shared/company-directory";
+import type { AgentFlowEntry } from "../../packages/phone-protocol/src/agent-flow";
 import { personWrote } from "../../shared/person-wait";
 import { api } from "@/state/api";
 import type { Message } from "@/state/store";
@@ -12,17 +13,13 @@ const HOLD_MS = 25_000;
 const RETRY_MS = [2_000, 5_000, 15_000];
 
 export interface BotExchanges {
+  completedFlows?: ReadonlyMap<string, AgentFlowEntry[]>;
   exchanges: BotExchangeEntry[];
   /** Stops one hand-off (`POST /api/threads/:threadId/job/:assignmentId/stop`); an `ApiError` carries a refusal. */
   stop(id: string): Promise<void>;
 }
 
 export const BotExchangesContext = createContext<BotExchanges>({ exchanges: [], stop: async () => {} });
-
-/** When the person last wrote in this conversation: the job read starts there. */
-export function latestPersonTurn(messages: readonly Message[]): number | undefined {
-  return messages.findLast((message) => personWrote(message) && !message.id.startsWith("optimistic-"))?.at;
-}
 
 function usePublishedNames(botId: string, job: JobRead | null) {
   const targets = useMemo(() => {
@@ -58,7 +55,13 @@ function usePublishedNames(botId: string, job: JobRead | null) {
   return found?.botId === botId ? found.names : undefined;
 }
 
-export function useBotExchanges(botId: string, threadId: string | undefined, since: number | undefined, working: boolean): BotExchanges {
+export function useBotExchanges(botId: string, threadId: string | undefined, messages: readonly Message[], working: boolean): BotExchanges {
+  const { turns, since } = useMemo(() => {
+    const turns = messages.filter(message => personWrote(message) && !message.id.startsWith("optimistic-"));
+    const delegated = new Set(messages.filter(message => message.tool?.name.endsWith("coordinate_bots")).map(message => message.requestMessageId));
+    const firstUntracked = turns.find(turn => !turn.agentFlow && delegated.has(turn.id));
+    return { turns, since: (firstUntracked ?? turns.at(-1))?.at };
+  }, [messages]);
   const key = threadId ? `${threadId}:${since ?? ""}` : "";
   const [read, setRead] = useState<{ key: string; job: JobRead } | null>(null);
   const latest = useRef(read);
@@ -105,7 +108,24 @@ export function useBotExchanges(botId: string, threadId: string | undefined, sin
   const job = read?.key === key ? read.job : null;
   const names = usePublishedNames(botId, job);
   const exchanges = useMemo(() => job ? exchangesOf(job, teammate, names) : [], [job, teammate, names]);
-  return useMemo(() => ({ exchanges, stop }), [exchanges, stop]);
+  return useMemo(() => {
+    const completedFlows = new Map<string, AgentFlowEntry[]>();
+    const nodes = new Map(job?.nodes.map(node => [node.id, node]));
+    for (const { id, state, asker, helper } of exchanges) {
+      if (!exchangeEnded(state)) continue;
+      const root = nodes.get(nodes.get(id)!.rootId);
+      if (!root || root.threadId !== threadId) continue;
+      const request = turns.findLast(turn => turn.at <= root.createdAt);
+      if (!request || request.agentFlow) continue;
+      const entries = completedFlows.get(request.id) ?? [];
+      entries.push({
+        id, caller: asker.name, trace: [{ event: "execute", agent: helper.name, depth: 1 }],
+        status: state === "answered" ? "done" : state === "stopped" ? "stopped" : "failed",
+      });
+      completedFlows.set(request.id, entries);
+    }
+    return { exchanges, stop, completedFlows };
+  }, [exchanges, job, threadId, turns, stop]);
 }
 
 /** An exchange opened from an earlier request, which the read from the person's latest message no longer covers. The

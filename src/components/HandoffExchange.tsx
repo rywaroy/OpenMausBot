@@ -2,6 +2,8 @@
 import { createContext, Fragment, use, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { ArrowLeftRight, ChevronLeft } from "lucide-react";
 import { BotAvatar, InitialsAvatar } from "./Avatar";
+import type { AgentFlowEntry } from "../../packages/phone-protocol/src/agent-flow";
+import { AgentFlowDetails } from "./AgentFlow";
 import { BotExchangeStatus } from "./BotExchangeLine";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { DaySeparator } from "./DaySeparator";
@@ -16,7 +18,7 @@ import { conversationRows, handoffTranscript, LOADING_TRANSCRIPT, type Conversat
 import { intlLocale, t } from "@/lib/i18n";
 import { listenLiveFrames } from "@/lib/live-events";
 import { localDay } from "@/lib/transcript-derivations";
-import { BotExchangesContext, latestPersonTurn, useBotExchanges, useEarlierExchange } from "@/lib/use-bot-exchanges";
+import { BotExchangesContext, useBotExchanges, useEarlierExchange } from "@/lib/use-bot-exchanges";
 import { loadFullThread } from "@/state/message-history";
 import { isNewChatThread } from "@/state/new-chat";
 import { visibleMessages } from "@/state/snapshot-navigation";
@@ -50,22 +52,24 @@ export function HandoffExchangeHost({ bot, children }: { bot: Bot; children: Rea
   if (open && open.chat !== chat) setOpen(null);
   const openExchange = useCallback((exchange: HandoffExchange) => setOpen({ chat, exchange }), [chat]);
   const exchange = open?.chat === chat ? open.exchange : null;
-  const since = useMemo(() => latestPersonTurn(bot.messages), [bot.messages]);
   const savedThreadId = isNewChatThread(bot.threadId) ? undefined : bot.threadId;
-  const current = useBotExchanges(bot.id, savedThreadId, since, Boolean(bot.busy || bot.waitingForTeammates));
+  const current = useBotExchanges(bot.id, savedThreadId, bot.messages, Boolean(bot.busy || bot.waitingForTeammates));
+  const flow = exchange?.id && exchange.helper.botId.startsWith("remote-")
+    ? bot.messages.flatMap(message => message.agentFlow ?? []).find(item => item.id === exchange.id)
+    : undefined;
   const covered = current.exchanges.some((entry) => entry.id === exchange?.id);
   const earlier = useEarlierExchange(savedThreadId, exchange?.id, exchange?.sentAt, covered);
   const exchanges = useMemo(() => earlier && !covered ? { ...current, exchanges: [...current.exchanges, earlier] } : current,
     [current, earlier, covered]);
   return (
     <BotExchangesContext value={exchanges}>
-      {exchange ? <HandoffExchangeView key={exchange.id ?? exchange.threadId} exchange={exchange} onBack={() => setOpen(null)} />
+      {exchange ? <HandoffExchangeView key={exchange.id ?? exchange.threadId} exchange={exchange} flow={flow} onBack={() => setOpen(null)} />
         : <OpenExchangeContext value={openExchange}>{children}</OpenExchangeContext>}
     </BotExchangesContext>
   );
 }
 
-export function HandoffExchangeView({ exchange: { asker, helper: initialHelper, threadId, id, endedAt }, onBack }: { exchange: HandoffExchange; onBack: () => void }) {
+export function HandoffExchangeView({ exchange: { asker, helper: initialHelper, threadId, id, endedAt }, flow, onBack }: { exchange: HandoffExchange; flow?: AgentFlowEntry; onBack: () => void }) {
   const [transcript, dispatch] = useReducer(handoffTranscript, LOADING_TRANSCRIPT);
   const [load, setLoad] = useState(0);
   const reload = () => {
@@ -76,16 +80,18 @@ export function HandoffExchangeView({ exchange: { asker, helper: initialHelper, 
   const { dragProps, noDragStyle } = useCaptionChrome();
   const remoteClient = window.ogb?.remoteClient?.active === true;
 
+  const remoteFlow = !!flow;
   useEffect(() => {
+    if (remoteFlow) return;
     let current = true;
     loadFullThread(threadId).then(
       ({ messages, activeLeafId }) => current && dispatch({ type: "loaded", messages, activeLeafId }),
       () => current && dispatch({ type: "failed" }),
     );
     return () => { current = false; };
-  }, [threadId, load]);
+  }, [threadId, load, remoteFlow]);
 
-  useEffect(() => listenLiveFrames({
+  useEffect(() => remoteFlow ? undefined : listenLiveFrames({
     onFrame: (frame) => {
       if (!("threadId" in frame) || frame.threadId !== threadId) return;
       if (frame.kind === "message" || frame.kind === "message.patch") {
@@ -93,7 +99,7 @@ export function HandoffExchangeView({ exchange: { asker, helper: initialHelper, 
       } else if (frame.kind === "thread") dispatch({ type: "active", activeLeafId: frame.activeLeafId });
     },
     onMissedFrames: reload,
-  }), [threadId]);
+  }), [threadId, remoteFlow]);
 
   const entry = use(BotExchangesContext).exchanges.find((candidate) => candidate.id === id);
   const helper = entry?.helper.botId === initialHelper.botId ? { ...initialHelper, name: entry.helper.name } : initialHelper;
@@ -199,7 +205,8 @@ export function HandoffExchangeView({ exchange: { asker, helper: initialHelper, 
                 </Fragment>
               );
             })}
-            {!rows.length && (
+            {flow && <AgentFlowDetails entries={[flow]} />}
+            {!flow && !rows.length && (
               <p data-exchange-note className="py-6 text-center text-[13px] text-ink-secondary">
                 {transcript.loading ? t("chat.handoffExchange.loading")
                   : transcript.failed ? t("chat.handoffExchange.failed")
@@ -208,7 +215,7 @@ export function HandoffExchangeView({ exchange: { asker, helper: initialHelper, 
                   : t("chat.handoffExchange.empty")}
               </p>
             )}
-            {transcript.failed && (
+            {!flow && transcript.failed && (
               <div className="text-center">
                 <button type="button" onClick={reload}
                   className="rounded-full bg-control px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-raised-hover">

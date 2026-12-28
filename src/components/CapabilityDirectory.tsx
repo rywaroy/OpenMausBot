@@ -10,6 +10,7 @@ import { useShowThreads } from "@/lib/thread-preferences";
 import { newChatThreadId } from "@/state/new-chat";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { openBot, type Bot as LocalBot } from "@/state/store";
+import { AgentFlowDetails } from "./AgentFlow";
 import { SavedAgentRows, useSavedAgents } from "./DirectoryChat";
 import { api } from "@/state/api";
 
@@ -211,14 +212,7 @@ function Activity() {
     </p>}
     {items?.map(item => <section key={item.id} className="space-y-2 border-b border-hairline py-4">
       <time className="text-xs text-ink-secondary">{new Date(item.time).toLocaleString()}</time>
-      {item.trace.map((event, i) => <div key={i} style={{ marginInlineStart: (event.depth - 1) * 18 }}>
-        {event.event === "execute" ? <div className="flex flex-wrap items-center gap-2 break-words">
-          <Bot size={16} /><span className="font-medium">{event.agent}</span>
-          <span className="text-xs text-ink-secondary">{event.workspace}</span>
-        </div> : <p className="ps-6 text-[13px] text-ink-secondary">
-          {t(event.event === "semantic" ? "discover.semantic" : "discover.lookup")} · {event.matches?.join(" · ") || t("discover.empty")}
-        </p>}
-      </div>)}
+      <AgentFlowDetails entries={[{ trace: item.trace, status: "done" }]} />
     </section>)}
   </div>;
 }

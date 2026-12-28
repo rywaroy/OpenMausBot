@@ -278,6 +278,7 @@ import { type CloudOwnership } from "./cloud-owner.ts"; import { memberLoginRefu
 import { agentDirectory } from "./routes/agent-directory.ts";
 import { serveWorkspace } from "./workspace-relay.ts";
 import { createPeerExchange } from "./peer-exchange.ts";
+import { createAgentFlow } from "./host/agent-flow.ts";
 import { directoryQuery } from "../shared/company-directory.ts";
 import { createPeerAssistant } from "./peer-assistant.ts";
 import { personalRoutes } from "./personal-plans.ts";
@@ -303,7 +304,7 @@ import { createRoomJobs, parallelRoomJobsEnabled, type RoomRoundLine } from "./h
 import { markGroupThreadUnreadAfterTurn } from "./group-task-state.ts";
 import { createDelegatedLevel } from "./host/delegated-level.ts";
 import { createLiveApprovalMode } from "./host/live-approval.ts";
-import { confirmsPrivateScope, createDirectoryTurn, emptyLookupResult, peerReadGuidance, privateScopePrompt, privateSource, withCompletionCriteria, type PeerLookups } from "./directory-turn.ts";
+import { confirmsPrivateScope, createDirectoryTurn, lookupDirectory, emptyLookupResult, peerReadGuidance, privateScopePrompt, privateSource, withCompletionCriteria, type PeerLookups } from "./directory-turn.ts";
 import { directoryInstructions } from "./directory-instructions.ts";
 import { CONSENT_RULE, continuedOrigin, escapeNotes, labelledLine, OUTSIDE, OUTSIDE_EVENT, peerLineText, peerProvenanceNote, quoteInNote, reportNote, requestWorkOrigin, type WorkOrigin } from "./peer-provenance.ts"; import { lineNote, PROVENANCE_PROMPT } from "./provenance-label.ts"; import { openRoomThread } from "./host/room-new-thread.ts"; import { createLivePageWake } from "./host/live-page-wake.ts"; import { createLineLabels } from "./host/line-labels.ts";
 import { decideRoomPost, emptyRoomPostBudget, lastHumanRoomMessageAt, type RoomPostAttempt, type RoomPostBudget } from "./room-post-budget.ts";
@@ -3871,7 +3872,8 @@ const questionRouting = createQuestionRouting({ store, handedInUnproven, active:
   steer: async (threadId, text) => canSteerThread(threadId) ? steerThread(threadId, text) : "refused", mayReach: outsideLineage.mayReach, answeredByBot: (id) => coordinator.answeredByBot(id), wentToPerson: (id) => coordinator.wentToPerson(id), recordBotAnswer: (id, botId) => coordinator.recordBotAnswer(id, botId), farSide: (threadId) => cloudGuestDriven(threadId) || botApiThread(threadId) || linkLimits.held(threadId) !== null, levelOf: (botId, threadId) => roomTurnLevels.forRequest(threadId, botId, () => sourceApprovalMode(botId, threadId)) });
 let remoteDirectory = SELF_HOSTED ? loadWorkspaceLink(DATA_DIR) : undefined;
 let workspaceLink = remoteDirectory;
-const remoteTeammates = new RemoteTeammates(); const remoteHandoff = createRemoteHandoff({ get directory() { return workspaceLink; }, teammates: remoteTeammates, coordinator: () => coordinator, localBots: () => store.bots, botName: (id) => store.bot(id)?.name, outside: (threadId) => (outsideLineage.handsNoLevel(threadId) ? OUTSIDE_STAYS_HERE : undefined), file: join(DATA_DIR, "remote-teammate-work.json"), log: (line) => console.error(line) }); const handoffFiles = createHandoffFiles({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, botName: (id) => store.bot(id)?.name, node: (id) => coordinator.node(id), children: (id) => coordinator.children(id), discard: deleteAttachment, threadsReferencing, changes: (listener) => store.onChange(listener), log: (line) => console.error(line),
+const agentFlow = createAgentFlow(store, directRequestOwners, id => coordinator.node(id));
+const remoteTeammates = new RemoteTeammates(); const remoteHandoff = createRemoteHandoff({ agentFlow, get directory() { return workspaceLink; }, teammates: remoteTeammates, coordinator: () => coordinator, localBots: () => store.bots, botName: (id) => store.bot(id)?.name, outside: (threadId) => (outsideLineage.handsNoLevel(threadId) ? OUTSIDE_STAYS_HERE : undefined), file: join(DATA_DIR, "remote-teammate-work.json"), log: (line) => console.error(line) }); const handoffFiles = createHandoffFiles({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, botName: (id) => store.bot(id)?.name, node: (id) => coordinator.node(id), children: (id) => coordinator.children(id), discard: deleteAttachment, threadsReferencing, changes: (listener) => store.onChange(listener), log: (line) => console.error(line),
   worksInOwnFolder: (botId, threadId) => turnsRunInOwnFolder(botId, threadId, store.taskByThread(botId, threadId)?.cwd, store.bot(botId)?.cwd, Boolean(store.groupByThread(threadId))), vmHome: (botId) => localVmMode(cfg) === "per-bot" ? perBotLocalVmTarget(botId).workspaceDir : null, withheld: (child, parent) => Boolean(roomHandoffProblem(child, parent)) || keptPrivate({ child: teamHost.privateTo(child.threadId), parent: teamHost.privateTo(parent.threadId) }) });
 const validateModelProposal = (selection: ModelSelection, current?: BotRecord): string | null => {
   const checked = checkedModelSelection(selection, undefined, true);
@@ -12894,9 +12896,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       };
       const botFolders = async () => ({ roots: messageFileRootsForThread(internalSender.id, internalCapability.threadId).filter((root) => root !== ATTACHMENTS_DIR), vmWorkspace: (await attachmentVmForTurn(internalCapability))?.workspaceDir ?? null }); const mediaToolTurn = { method, path, res, json, readBody: readInternalBody, folders: botFolders, threadId: internalCapability.threadId, requireActive: requireActiveInternalCapability, speaker: store.groupByThread(internalCapability.threadId) ? { botId: internalSender.id, name: internalSender.name, color: internalSender.color } : undefined, show: async (saved: string) => { const { attachment } = await saveTurnFile(internalCapability, internalSender.id, await attachmentVmForTurn(internalCapability), saved, undefined, false); return attachment.kind === "file" ? attachment : null; }, personTurn: turnOrigin(internalCapability).kind === "user" || (Boolean(roomRun(internalCapability.generation)?.requestMessageId) && guestDrivenTurns.get(internalCapability.threadId) !== internalCapability.generation) };
       if (await lentMcp.route({ method, path, req, res, json, turn: internalCapability, readBody: readInternalBody }) !== PASS || await internalToolRoutes({ method, path, url, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, folders: botFolders, requireActive: requireActiveInternalCapability }) !== PASS || await waitRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ...waitTurnChecks(internalCapability, internalSender) }) !== PASS || await teamMessages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await devsReports.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || (computerAsks && await computerAsks.internal({ method, path, res, json, turn: internalCapability, readBody: readInternalBody }) !== PASS) || await cloudComputerResets.internal({ method, path, res, json, sender: internalSender, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await meetingsHost.internal({ method, path, res, json, readBody: readInternalBody, bot: internalSender, threadId: internalCapability.threadId, active: () => internalCapabilityIsActive(internalCapability) }) !== PASS || await imageTools.internal(mediaToolTurn) !== PASS || await videoTools.internal(mediaToolTurn) !== PASS || await speechTools.internal({ ...mediaToolTurn, bot: () => botForThread(internalSender.id, internalCapability.threadId) ?? internalSender }) !== PASS || await share.tool({ method, path, res, json, readBody: readInternalBody, bot: internalSender, threadId: internalCapability.threadId, roots: messageFileRootsForThread(internalSender.id, internalCapability.threadId).filter((root) => root !== ATTACHMENTS_DIR), actsForAdmin: teamConnections.actsForAdmin(internalCapability.threadId, internalCapability.generation), githubPerson: teamConnections.turnPerson(internalCapability.threadId, internalCapability.generation), actingName: CLOUD_TEAM ? teamHost.personName(actingPeople.requester(internalCapability.threadId, internalCapability.generation)) : undefined, personMessage: turnOrigin(internalCapability).kind === "user" ? store.messagesFor(internalCapability.threadId).find((line) => line.role === "user" && line.id === (directRequestOwners.get(internalCapability.threadId)?.messageId ?? roomRun(internalCapability.generation)?.requestMessageId))?.text ?? null : null, post: (text, template) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return source ? store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, template, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id : null; } }) !== PASS) return; const callSignal = turnCallSignals.signal(internalCapability, res); if (await publishedPages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: callSignal, folders: botFolders, post: (text, publishedPage, bundle) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return !source ? null : (bundle && publishedPages.show({ threadId: internalCapability.threadId, card: publishedPage, bundle, bot: internalSender })) || store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, publishedPage, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id; } }) !== PASS) return;
-      const delegatedThisTurn = (taskId: string) => {
-        (internalCapability.delegatedThisTurn ??= new Set()).add(taskId);
-      };
       const memorySource = (): string => memorySourceLabel({
         room: store.groupByThread(internalCapability.threadId),
         task: store.taskByThread(internalSender.id, internalCapability.threadId),
@@ -13089,30 +13088,28 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         !store.groupByThread(internalCapability.threadId) && turnOrigin(internalCapability).kind === "user" &&
         !linkLineage.turn({ threadId: internalCapability.threadId, external: internalCapability.generation === EXTERNAL_RUNTIME_GENERATION }));
       const directoryAllowed = Boolean(workspaceLink && privateTurn);
+      const delegatedThisTurn = (taskId: string) => {
+        (internalCapability.delegatedThisTurn ??= new Set()).add(taskId);
+        if (!privateTurn) return;
+        const child = coordinator.node(taskId);
+        if (!child || child.groupId || child.botId === internalSender.id || child.mode === "notify") return;
+        const name = store.bot(child.botId)?.name ?? remoteHandoff.nameOf(child.botId);
+        if (name) agentFlow.call(internalCapability, taskId, internalSender.name, name, "working");
+      };
       const directoryOwner = internalSender.defaultBot ? "" : internalSender.id;
       if (method === "POST" && path === "/api/internal/search-directory") {
         if (!directoryAllowed || !workspaceLink) return json(res, 403, { error: "Directory discovery requires an owner-initiated private task." });
         const input = directoryQuery.safeParse(await readInternalBody());
         if (!input.success) return json(res, 400, { error: "Invalid directory query." });
         const directory = internalCapability.directory ??= createDirectoryTurn();
-        const query = { ...input.data, kind: directoryOwner ? "published" as const : input.data.kind, limit: 6, suggestNames: true };
-        const activeLink = workspaceLink;
-        const page = await directory.search(query, () => activeLink.search(query, false, directoryOwner));
-        if (!directoryOwner && (input.data.owner || (input.data.kind === "person" && input.data.query))) {
-          const name = page.entries[0]?.owner?.name;
-          if (input.data.kind === "person" && page.total > 1 && name && page.entries.every(e => e.owner?.name === name)
-            && directory.directRequest && directory.peers?.people.length === 0) {
-            directory.peers.people = workspaceLink.mentionedPeople(directory.directRequest, name);
-          }
-          const email = input.data.owner ?? (page.total === 1 ? page.entries[0]?.owner?.email : undefined);
-          const shared = directory.forPerson(email ? workspaceLink.sharedBy(email) : []);
-          return json(res, 200, { ...page, shared, ambiguous: page.total > 1 && !email });
-        }
+        const page = await lookupDirectory(directory, input.data, workspaceLink, directoryOwner);
+        if (!page.reused) agentFlow.search(internalCapability, internalSender.name, page.entries);
         return json(res, 200, page);
       }
       if (method === "POST" && path === "/api/internal/use-capability") {
         if (!directoryAllowed || directoryOwner || (handoffId && coordinator.node(handoffId)?.rootId !== handoffId) || !peerAssistant) return json(res, 403, { error: "Only the Personal Agent in a private owner turn can use a capability." });
-        return json(res, 200, await peerAssistant.invoke(await readInternalBody(), internalCapability.threadId, internalCapability.directory));
+        return json(res, 200, await peerAssistant.invoke(await readInternalBody(), internalCapability.threadId, internalCapability.directory,
+          (id, name, workspace, status) => agentFlow.call(internalCapability, id, internalSender.name, name, status, workspace)));
       }
       if (method === "GET" && path === "/api/internal/agents") {
         const sender = internalSender;

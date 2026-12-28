@@ -1,6 +1,7 @@
 /** The client-visible wire model for tasks, bots, messages and rooms. A field
  * here is one the server emits in every response and SSE frame that carries
  * the shape. */
+import type { AgentFlowField, DirectoryChatFrame } from "./agent-flow.ts";
 import type { PresenceFrame } from "./team-presence.ts"; import type { DefaultGroupKind, DepartmentMetaSnapshot } from "./departments.ts"; import type { BoardItemFrame } from "./board.ts"; import type { HandoffCardFields } from "./sign-in-request.ts";
 import type { DataBroadcast } from "./data-surface.ts";
 import type { ApprovalMode } from "./approval-mode.ts";
@@ -447,7 +448,7 @@ export type CardAnswerer = (
 export const EXCERPT_SUMMARY_HEADER = "Historical excerpts in chronological order; newer corrections override older requests. These excerpts may omit earlier details.";
 
 /** One transcript line, serialized as stored. */
-export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCardFields, WaitLineField, CheckBackLineField, HandoffStatusField, BugReportField, EmailDraftField, DraftBlockField {
+export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCardFields, WaitLineField, CheckBackLineField, AgentFlowField, HandoffStatusField, BugReportField, EmailDraftField, DraftBlockField {
   roomRequest?: { id: string; phase: "request" | "result" };
   id: string;
   role: "bot" | "user";
@@ -542,15 +543,13 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   sender?: ResolvedSender;
   /** Provider turn that produced this message. */
   turnId?: string; /** A stopped row where several people use the server: who pressed Stop. */ stoppedBy?: ResolvedSender; /** A bot reply: the `itemId` its words streamed under, so a client swaps the streamed text for this message. */ itemId?: string;
-  /** Server-proven originating user message, including supported harness
-   * continuations. Absent means external clients must not infer ownership. */
+  /** Server-proven request, including continuations. Clients must never infer ownership when absent. */
   requestMessageId?: string;
   /** Provider completion outcome, independent of whether it emitted text. */
   turnSucceeded?: boolean;
   /** An exact request was stopped; a restart must not revive an old result. */
   requestCancelled?: boolean;
-  /** Set before execution and cleared only after the request's verified
-   * final turn and dependencies settle. A restart never clears it. */
+  /** Cleared only after the verified final turn and dependencies settle, including across restarts. */
   requestPending?: boolean;
   /** Teammate-only line posted without waking a bot (must not shadow an in-flight bot request). */
   peopleOnly?: true;
@@ -947,7 +946,7 @@ export interface BotAssignedSkillsWire {
 }
 
 export type ServerFrame =
-  | { kind: "directory.chat"; viewer?: string; update?: { target: string; threadId: string; id: number; offset: number; delta: string } }
+  | DirectoryChatFrame
   /** Always the first frame of an event stream. `cursor` is `<stream id>:<last seq>`; `resumed`: the frames after the
    * client's `since` follow, so it keeps what it has; otherwise it loads everything again. */
   | { kind: "hello"; cursor: string; resumed: boolean }

@@ -13,6 +13,7 @@ import { useShowThreads } from "@/lib/thread-preferences";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { api } from "@/state/api";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { AgentFlow } from "./AgentFlow";
 import { BotAvatar } from "./Avatar";
 import { SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_USER_BUBBLE } from "./chat-bubble";
 import { ChatMarkdown } from "./ChatMarkdown";
@@ -75,7 +76,7 @@ export function SavedAgentsProvider({ children }: { children: ReactNode }) {
     void refresh();
     const unsubscribe = listenLiveFrames({
       onFrame(frame) {
-        if (frame.kind === "directory.chat" && !frame.update) void refresh();
+        if (frame.kind === "directory.chat" && !frame.update && !frame.flow) void refresh();
       },
       onMissedFrames: refresh,
     });
@@ -282,12 +283,17 @@ export function DirectoryChat({ target, threadId }: { target: string; threadId: 
   const working = thread?.status === "working";
   const lastId = thread?.lastId;
   const [stream, setStream] = useState<{ id: number; offset: number; text: string }>();
+  const [flow, setFlow] = useState<Pick<DirectoryTurn, "id" | "flow">>();
   const latest = turns.at(-1);
   const partial = latest?.partial ?? "";
   useEffect(() => listenLiveFrames({
     onMissedFrames: () => setReload(n => n + 1),
     onFrame(frame) {
-      if (frame.kind !== "directory.chat" || !frame.update) return;
+      if (frame.kind !== "directory.chat") return;
+      if (frame.flow?.target === target && frame.flow.threadId === threadId) {
+        setFlow({ id: frame.flow.id, flow: frame.flow.entry });
+      }
+      if (!frame.update) return;
       const { target: agentId, threadId: chat, id, offset, delta } = frame.update;
       if (agentId !== target || chat !== threadId) return;
       setStream(previous => {
@@ -321,7 +327,7 @@ export function DirectoryChat({ target, threadId }: { target: string; threadId: 
   }, [target, threadId, thread?.unread, lastId, loaded, working, reload]);
   useLayoutEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [turns, live]);
+  }, [turns, live, flow]);
   useLayoutEffect(() => {
     if (!field.current) return;
     field.current.style.height = "auto";
@@ -355,18 +361,24 @@ export function DirectoryChat({ target, threadId }: { target: string; threadId: 
         <p className="max-w-md text-sm text-ink-secondary [overflow-wrap:anywhere]">{agent.description}</p>
       </div>}
       <div className="chat-column flex w-full flex-col gap-5">
-        {turns.map(turn => <div key={turn.id} className="flex flex-col gap-5">
-          <div className="group flex items-center justify-end gap-1">
-            <CopyButton text={turn.message} />
-            <div dir="auto" title={new Date(turn.at).toLocaleString()} className={cn("chat-text whitespace-pre-wrap [overflow-wrap:anywhere]", SIMPLE_BUBBLE_MAX, SIMPLE_USER_BUBBLE)}>{turn.message}</div>
-          </div>
-          {turn.reply || (turn.id === lastId && thread?.status !== "failed" && live) ? <div className="group flex items-center gap-1">
-            <div className={cn("min-w-0 [overflow-wrap:anywhere]", SIMPLE_BUBBLE_MAX, SIMPLE_BOT_BUBBLE)}>
-              <StreamingReplyContext value={!turn.reply}><ChatMarkdown text={turn.reply ?? live} /></StreamingReplyContext>
+        {turns.map(turn => {
+          const entry = flow?.id === turn.id && !turn.reply ? flow.flow : turn.flow;
+          return <div key={turn.id} className="flex flex-col gap-5">
+            <div className="group flex items-center justify-end gap-1">
+              <CopyButton text={turn.message} />
+              <div dir="auto" title={new Date(turn.at).toLocaleString()} className={cn("chat-text whitespace-pre-wrap [overflow-wrap:anywhere]", SIMPLE_BUBBLE_MAX, SIMPLE_USER_BUBBLE)}>{turn.message}</div>
             </div>
-            {turn.reply && <CopyButton text={turn.reply} />}
-          </div> : <p role="status" className="text-sm text-ink-secondary">{t(turn.id === lastId && thread?.status !== "failed" ? "sidebar.preview.working" : "discover.replyFailed")}</p>}
-        </div>)}
+            <AgentFlow entries={[{ caller: t("chat.you"),
+              trace: entry?.trace ?? [{ event: "execute", agent: agent.name, workspace: agent.workspace, depth: 1 }],
+              status: turn.reply ? "done" : turn.id === lastId && working ? "working" : "failed" }]} />
+            {turn.reply || (turn.id === lastId && thread?.status !== "failed" && live) ? <div className="group flex items-center gap-1">
+              <div className={cn("min-w-0 [overflow-wrap:anywhere]", SIMPLE_BUBBLE_MAX, SIMPLE_BOT_BUBBLE)}>
+                <StreamingReplyContext value={!turn.reply}><ChatMarkdown text={turn.reply ?? live} /></StreamingReplyContext>
+              </div>
+              {turn.reply && <CopyButton text={turn.reply} />}
+            </div> : <p role="status" className="text-sm text-ink-secondary">{t(turn.id === lastId && thread?.status !== "failed" ? "sidebar.preview.working" : "discover.replyFailed")}</p>}
+          </div>;
+        })}
         {!loaded && !loadFailed && <p role="status" className="text-sm text-ink-secondary">{t("discover.loading")}</p>}
       </div>
     </div>

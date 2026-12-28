@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { SseFrames, sseFrameData } from "./drivers/sse-frames.ts";
 import { localIndex } from "./directory-sync.ts";
 import { directoryHint, searchLocal } from "./company-directory.ts";
-import { canonicalTarget, isPublished, publishedTarget, agentResult, type ChatContext, type DirectoryEntry, type DirectoryQuery } from "../shared/company-directory.ts";
+import { canonicalTarget, isPublished, publishedTarget, agentResult, collaborationEvent, type ChatContext, type DirectoryEntry, type DirectoryQuery } from "../shared/company-directory.ts";
+import type { AgentFlowEvent } from "../packages/phone-protocol/src/agent-flow.ts";
 import type { CallingAgent } from "./call-identity.ts";
 import type { Appointment } from "../shared/personal-plans.ts";
 import type { Mailbox, PeerAction } from "./peer-exchange.ts";
@@ -19,6 +20,7 @@ export function directoryEndpoint(origin: string) {
 }
 
 const credentials = z.object({ origin: companyOrigin, email: z.string().email().optional(), people: z.literal(true).optional(), cookie: z.string().regex(/^[\w-]+=omb_sess_[\w-]+$/) });
+const flowTrace = collaborationEvent.omit({ target: true, readback: true }).array();
 const directory = z.object({ agents: z.array(z.object({
   id: z.string().regex(/^[\w-]{1,128}$/), name: z.string(), capabilities: z.array(z.string()),
 })) });
@@ -194,11 +196,21 @@ export function directoryLink({ origin, cookie, people, email }: { origin: strin
       });
       return [...services, ...colleagues];
     },
-    async query(peer: PublishedPeer, message: string, signal: AbortSignal, taskId?: string, caller?: CallingAgent, history?: ChatContext, onText?: (delta: string) => void) {
-      const data = await request(AbortSignal.any([signal, AbortSignal.timeout(125_000)]), { botId: peer.botId, message, taskId, caller, history },
-        "agents", onText && (delta => onText(z.string().parse(delta))));
+    async query(peer: PublishedPeer, message: string, signal: AbortSignal, taskId?: string, caller?: CallingAgent, stream?: {
+      history?: ChatContext;
+      onText?: (delta: string) => void;
+      onFlow(trace: AgentFlowEvent[]): void;
+    }) {
+      const data = await request(AbortSignal.any([signal, AbortSignal.timeout(125_000)]), { botId: peer.botId, message, taskId, caller, history: stream?.history },
+        stream ? (stream.onText ? "agents?flow=all" : "agents?flow=only") : "agents", stream && (event => {
+          if (typeof event === "string") stream.onText?.(event);
+          else stream.onFlow(flowTrace.parse(event));
+        }));
       const result = agentResult.parse(data);
-      if (result.trace?.length) index.record(result.trace, taskId);
+      if (result.trace?.length) {
+        index.record(result.trace, taskId);
+        stream?.onFlow(result.trace.map(({ target: _target, readback: _readback, ...event }) => event));
+      }
       return result;
     },
   };
