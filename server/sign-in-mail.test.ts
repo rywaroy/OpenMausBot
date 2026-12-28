@@ -1,6 +1,5 @@
-import { createServer, type Server } from "node:net";
-import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { startSignInSmtp } from "./testing/sign-in-smtp.ts";
+import { describe, expect, it } from "vitest";
 
 import { createEmailSignIn } from "./account-signin.ts";
 import { createSignInMail, SIGNIN_CODE_RESEND_MS, SIGNIN_CODE_TRIES, SIGNIN_CODE_TTL_MS, smtpOptions, type MailMessage } from "./sign-in-mail.ts";
@@ -136,36 +135,10 @@ describe("sign-in codes through the server's own mail server", () => {
 });
 
 describe("a real SMTP conversation", () => {
-  let server: Server | undefined;
-  afterEach(() => new Promise<void>((done) => (server ? server.close(() => done()) : done())));
-
-  it("delivers the code to a mail server on this machine through nodemailer", async () => {
-    const received: string[] = [];
-    server = createServer((socket) => {
-      let data = false;
-      let buffer = "";
-      socket.write("220 fake.local ESMTP\r\n");
-      socket.on("data", (chunk) => {
-        buffer += chunk.toString("utf8");
-        let end: number;
-        while ((end = buffer.indexOf("\r\n")) >= 0) {
-          const line = buffer.slice(0, end);
-          buffer = buffer.slice(end + 2);
-          if (data) {
-            if (line === ".") { data = false; socket.write("250 queued\r\n"); } else received.push(line);
-            continue;
-          }
-          const verb = line.slice(0, 4).toUpperCase();
-          if (verb === "EHLO") socket.write("250-fake.local\r\n250 8BITMIME\r\n");
-          else if (verb === "DATA") { data = true; socket.write("354 go on\r\n"); }
-          else if (verb === "QUIT") socket.end("221 bye\r\n");
-          else socket.write("250 ok\r\n");
-        }
-      });
-    });
-    await new Promise<void>((ready) => server!.listen(0, "127.0.0.1", ready));
-    const port = (server.address() as AddressInfo).port;
-    const mail = createSignInMail({ url: `smtp://127.0.0.1:${port}`, from: "signin@example.test" });
+  it("delivers the code to a mail server on this machine through nodemailer", async ({ onTestFinished }) => {
+    const { received, url, close } = await startSignInSmtp();
+    onTestFinished(close);
+    const mail = createSignInMail({ url, from: "signin@example.test" });
     expect(await mail.send("her@example.test")).toBe("sent");
     const message = received.join("\n");
     expect(message).toContain("To: her@example.test");

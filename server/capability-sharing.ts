@@ -1,5 +1,5 @@
 import { identityFields, validMapping, identityKey, type CallIdentity } from "./call-identity.ts";
-import { createHash } from "node:crypto";
+import { fingerprint } from "./directory-contract.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -26,7 +26,7 @@ export interface CapabilityHost {
   directory: () => Promise<Mailbox>;
 }
 
-export const fingerprint = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+export { fingerprint };
 const key = (bot: string, kind: string, ...ids: string[]) => fingerprint([bot, kind, ...ids]).slice(0, 24);
 const schema = z.object({
   name: z.string(), description: z.string().optional(), inputSchema: z.object({ properties: z.record(z.string(), z.unknown()).optional() }).passthrough().optional(),

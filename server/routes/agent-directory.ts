@@ -11,7 +11,8 @@ import { batchQuery, directoryIndex } from "../directory-sync.ts";
 import { openSseHeartbeat } from "../sse-fanout.ts";
 import { workerAction, workspaceRelay } from "../workspace-relay.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
-import { ServiceError, type Assistance, type workspaceAgents } from "./workspace-agents.ts";
+import { ServiceError } from "../directory-contract.ts";
+import type { Assistance, workspaceAgents } from "./workspace-agents.ts";
 
 const query = z.object({ history: chatContext.optional(), caller: callingAgent.optional(), taskId: z.string().min(1).max(180).optional(), botId: z.string(), message: z.string().trim().min(1).max(20000) }).strict();
 const maxDepth = 5;
@@ -24,9 +25,10 @@ export function agentDirectory(deps: {
   dataDir: string;
   live(session: string): boolean;
   people(email: string): DirectoryEntry[];
-  agents: ReturnType<typeof workspaceAgents>;
-  visible(email: string, id: string): boolean;
-  owner(botId: string): string;
+  revoke(id: string, email: string): void;
+  agents?: ReturnType<typeof workspaceAgents>;
+  visible?(email: string, id: string): boolean;
+  owner?(botId: string): string;
 }) {
   const index = directoryIndex(deps.dataDir);
   const relay = workspaceRelay();
@@ -40,9 +42,9 @@ export function agentDirectory(deps: {
 
   const readMembers = () => existsSync(roster) ? profileSchema.array().parse(JSON.parse(readFileSync(roster, "utf8"))) : [];
   function providers(email?: string, members = readMembers()) {
-    const items: Provider[] = deps.agents.catalog().filter(a => !email || deps.visible(email, a.botId)).map(a => ({
+    const items: Provider[] = (deps.agents?.catalog() ?? []).filter(a => !email || deps.visible!(email, a.botId)).map(a => ({
       ...a, target: publishedTarget(a.botId), workspace: localOwner && member.parse(localOwner),
-      saved: local.savedFor(deps.owner(a.botId)),
+      saved: local.savedFor(deps.owner!(a.botId)),
     }));
     for (const [target, provider] of relay.providers) {
       const { agent, session, email: owner } = provider;
@@ -126,7 +128,7 @@ export function agentDirectory(deps: {
       };
       const reply = agent.session
         ? await relay.dispatch(agent.session, job, help, task.expires, signal)
-        : await deps.agents.run(job, help, signal);
+        : await deps.agents!.run(job, help, signal);
       if (!published()) throw new ServiceError(404, "Publication changed.");
       if (reply.readback) execution.readback = reply.readback;
       return reply;
@@ -136,6 +138,12 @@ export function agentDirectory(deps: {
   }
 
   const route: RouteHandler = async ({ path, method, req, auth, readBody, json, res, url }) => {
+    if (path === "/api/directory/agents/logout" && method === "POST") {
+      if (auth.kind !== "session" || !auth.session.companyLink || !auth.session.email) return json(res, 403, { error: "Workspace link required." });
+      deps.revoke(auth.session.id, auth.session.email);
+      relay.disconnect(auth.session.id);
+      return json(res, 200, { ok: true });
+    }
     if (path !== "/api/directory/agents" && path !== "/api/company/agents" && path !== "/api/directory/worker") return PASS;
     if (auth.kind !== "session" || !auth.session.email) return json(res, 403, { error: "Sign in to the directory." });
     if (method !== "POST" && method !== "GET") return json(res, 405, { error: "Use GET or POST." });

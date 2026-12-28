@@ -316,6 +316,13 @@ and credentials stay in the provider workspace.
 
 ## Connect workspaces
 
+For the standalone Docker directory see the [deployment guide](../deploy/directory/README.md).
+Open **Settings → This app → Enterprise collaboration**, enter the directory URL and email,
+then verify the eight-digit code. The client connects immediately and restores its
+publications and directory on startup.
+
+### Hosting a directory inside an existing workspace
+
 On the company server, enable member email sign-in as described below and
 create `company-people.json` in its data directory. Each entry has a display
 name and the email address verified at sign-in.
@@ -328,8 +335,7 @@ name and the email address verified at sign-in.
 ]
 ```
 
-Each employee signs in on their own computer using their own address and
-the data directory of their personal app. Restart the app after signing in.
+For command-line setup, use the personal app’s data directory and restart the app after running the command.
 
 ```sh
 node scripts/company-login.ts https://agents.example.com ada@example.com --people
@@ -337,9 +343,8 @@ node scripts/company-login.ts https://agents.example.com ada@example.com --peopl
 
 Omitting `--people` grants access to published agents only.
 
-Connected providers poll the directory every two seconds over their
-outbound connection. The directory marks a provider offline after 15 seconds
-without a poll. The authenticated email and local agent ID give each publication a stable identity across sign-ins. The
+Providers hold an outbound event stream open and reconnect after a dropped connection.
+The directory marks their agents offline when that stream closes. The authenticated email and local agent ID give each publication a stable identity across sign-ins. The
 directory derives the workspace name and official marker from
 `company-people.json`. An optional `workspace.json` in the directory data
 folder supplies the same fields for its own local agents.

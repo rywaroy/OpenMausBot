@@ -1,0 +1,5 @@
+[
+  { "name": "我", "email": "owner@local.test" },
+  { "name": "丫丫", "email": "yaya@local.test" },
+  { "name": "小讯", "email": "xiaoxun@local.test", "official": true }
+]

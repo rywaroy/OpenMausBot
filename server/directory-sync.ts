@@ -141,6 +141,7 @@ export function localIndex(dir: string | undefined, link: { origin: string; cook
       syncing ??= sync().finally(() => { syncing = undefined; });
       return syncing;
     },
+    close: () => db.close(),
     get ready() { return !!version; },
     get semantic() { return model !== "lexical" && model === embeddingVersion; },
     rows, saved, chats: directoryChats(db),

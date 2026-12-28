@@ -10,8 +10,8 @@ import type { BotRecord } from "../store.ts";
 import type { SideJobs } from "../side-jobs.ts";
 import type { AgentReply, ChatContext, DirectoryEntry } from "../../shared/company-directory.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
+import { capabilities, ServiceError } from "../directory-contract.ts";
 
-export const capabilities = z.array(z.string().trim().min(1).max(100)).min(1).max(12);
 const services = z.array(z.object({
   botId: z.string().regex(/^[\w-]{1,128}$/),
   capabilities, enabled: z.boolean().optional(),
@@ -23,11 +23,6 @@ const settingsInput = z.object({
   readFirst: z.string().nullable().optional(),
   bindings: z.array(binding.pick({ id: true, revision: true, callerParams: true })).optional(),
 });
-export class ServiceError extends Error {
-  readonly status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
-}
-
 export interface Assignment {
   identity?: CallIdentity;
   history?: ChatContext;

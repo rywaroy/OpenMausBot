@@ -1,0 +1,90 @@
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import { writeFileAtomic } from "./atomic.ts";
+import { companyOrigin, connectWorkspace, type WorkspaceLink } from "./workspace-link.ts";
+import { PASS, type RouteHandler } from "./routes/pass.ts";
+
+const account = z.object({ origin: companyOrigin, email: z.string().trim().email().toLowerCase() });
+const action = z.discriminatedUnion("action", [
+  account.extend({ action: z.literal("start") }),
+  account.extend({ action: z.literal("verify"), code: z.string().regex(/^\d{8}$/) }),
+  z.object({ action: z.literal("logout") }),
+]);
+
+export function workspaceAccount(dir: string, current: () => WorkspaceLink | undefined, change: (link?: WorkspaceLink) => void) {
+  const file = join(dir, "company-link.json");
+  const binding = join(dir, "company-account.json");
+  let bound = existsSync(binding) ? account.parse(JSON.parse(readFileSync(binding, "utf8"))) : undefined;
+  let busy = false;
+  const save = (path: string, value: unknown) => writeFileAtomic(path, JSON.stringify(value), { mode: 0o600 });
+  function disconnect() {
+    rmSync(file, { force: true });
+    change();
+  }
+  const initial = current();
+  if (bound && initial) initial.expired = disconnect;
+  const status = () => {
+    const link = current();
+    return { origin: link?.origin ?? bound?.origin, email: bound?.email, connected: !!link, online: link?.online ?? false };
+  };
+  const route: RouteHandler = async ({ req, res, path, method, auth, readBody, json }) => {
+    if (path !== "/api/workspace/account") return PASS;
+    if (!auth.scopes.includes("admin") || (auth.kind !== "session" && auth.kind !== "loopback")) return json(res, 403, { error: "Owner access required." });
+    if (method === "GET") return json(res, 200, status());
+    if (method !== "POST" || !req.headers["content-type"]?.startsWith("application/json")) return json(res, 400, { error: "Send JSON." });
+    const parsed = action.safeParse(await readBody(req, 4096));
+    if (!parsed.success) return json(res, 400, { error: "invalid" });
+    if (busy) return json(res, 409, { error: "busy" });
+    busy = true;
+    try {
+      const input = parsed.data;
+      const link = current();
+      if (input.action === "logout") {
+        if (!link) return json(res, 200, status());
+        if (!bound) {
+          bound = account.parse({ origin: link.origin, email: (await link.members()).self });
+          save(binding, bound);
+        }
+        const revoked = await link.logout();
+        if (current()) disconnect();
+        return json(res, 200, { ...status(), revoked });
+      }
+      const { email, origin } = input;
+      if (link || (bound && (origin !== bound.origin || email !== bound.email))) return json(res, 409, { error: "bound" });
+      const response = await fetch(origin + "/api/auth/email/" + input.action, {
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(30000), headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify(input.action === "start" ? { email } : { email, code: input.code, companyLink: true, people: true, label: "OpenMausBot Desktop" }),
+      });
+      if (!response.ok) {
+        if (response.status === 403) return json(res, 400, { error: "member" });
+        if (response.status === 429) return json(res, 429, { error: "wait" });
+        if (response.status === 401 || response.status === 400) return json(res, 400, { error: "code" });
+        return json(res, 502, { error: "server" });
+      }
+      if (input.action === "start") return json(res, 200, { sent: true });
+      const result = z.object({ companyLink: z.literal(true), session: z.object({ email: z.literal(email) }) }).safeParse(await response.json());
+      if (!result.success) return json(res, 502, { error: "server" });
+      const config = { origin, email, people: true, cookie: response.headers.getSetCookie()[0]?.split(";")[0] };
+      const next = connectWorkspace(config, dir);
+      try {
+        if ((await next.members()).self !== email) return json(res, 400, { error: "member" });
+        await next.sync();
+        save(binding, { origin, email });
+        bound = { origin, email };
+        save(file, config);
+        next.expired = disconnect;
+        change(next);
+      } finally {
+        if (current() !== next) next.close();
+      }
+      return json(res, 200, status());
+    } catch (error) {
+      console.warn("Workspace sign-in failed", error instanceof Error ? error.name : "unknown");
+      return json(res, 502, { error: "server" });
+    } finally {
+      busy = false;
+    }
+  };
+  return route;
+}

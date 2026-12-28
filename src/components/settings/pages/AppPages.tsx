@@ -13,6 +13,7 @@ import {
   ToolCallsRow, UniversalPinsRow, UpdatesRow, AutoUpdatesRow,
 } from "../../AppSettingsRows";
 import { ChromeRailRow } from "../../ChromeRailToggle";
+import { WorkspaceAccountSettings } from "../../WorkspaceAccountSettings";
 import { ConnectedWorkspacesSettings } from "../../ConnectedWorkspacesSettings";
 import { LendComputerSwitch } from "../../LendComputerSwitch";
 import { CustomThemesSettings } from "../../CustomThemesSettings";
@@ -70,6 +71,7 @@ export function AppPage() {
         </SettingsRows>
       </SettingsGroup>
     )}
+    {!ctx.client && <WorkspaceAccountSettings />}
     {/* Your computers, in Simple too: where a server is added, and where "Let its bots use this computer" is switched. */}
     {ctx.desktop && (window.ogb?.environments
       ? <ConnectedWorkspacesSettings label={t("settings.app.computers")} description={t("settings.app.computersLine")} />

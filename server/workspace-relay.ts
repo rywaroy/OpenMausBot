@@ -1,9 +1,9 @@
 import { callIdentity } from "./call-identity.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { fingerprint } from "./capability-sharing.ts";
+import { capabilities, fingerprint, ServiceError } from "./directory-contract.ts";
 import { agentReply, chatContext, directoryEntry, publishedTarget, type AgentReply } from "../shared/company-directory.ts";
-import { capabilities, ServiceError, type Assignment, type Assistance, type workspaceAgents } from "./routes/workspace-agents.ts";
+import type { Assignment, Assistance, workspaceAgents } from "./routes/workspace-agents.ts";
 import type { WorkspaceLink } from "./workspace-link.ts";
 
 const listing = z.object({
@@ -91,7 +91,12 @@ export function workspaceRelay() {
       signal.removeEventListener("abort", cancel);
     });
   }
-  return { providers, watch, processAction, dispatch };
+  function disconnect(session: string) {
+    streams.delete(session);
+    publish(session, "", []);
+    for (const task of pending.values()) if (task.session === session) task.reject(new ServiceError(503, "Signed out."));
+  }
+  return { providers, watch, processAction, dispatch, disconnect };
 }
 
 export function serveWorkspace(link: WorkspaceLink, agents: ReturnType<typeof workspaceAgents>, owner: (botId: string) => string) {
@@ -99,7 +104,7 @@ export function serveWorkspace(link: WorkspaceLink, agents: ReturnType<typeof wo
   async function execute({ id, expires, known, ...job }: z.infer<typeof assignment>) {
     const controller = new AbortController();
     running.set(id, controller);
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(0, expires - Date.now()))]);
+    const signal = AbortSignal.any([link.signal, controller.signal, AbortSignal.timeout(Math.max(0, expires - Date.now()))]);
     let buffer = "";
     let sending: Promise<void> | undefined;
     let failed: unknown;
@@ -138,6 +143,7 @@ export function serveWorkspace(link: WorkspaceLink, agents: ReturnType<typeof wo
   }
   let published = "";
   async function update() {
+    if (link.signal.aborted) return;
     const items = agents.catalog().map(item => ({ ...item, saved: [...link.savedFor(owner(item.botId))] }));
     const version = JSON.stringify(items);
     if (version === published || (!published && !items.length)) return;
@@ -147,11 +153,12 @@ export function serveWorkspace(link: WorkspaceLink, agents: ReturnType<typeof wo
       return;
     }
     published = version;
-    void link.worker({ action: "watch", agents: items }, new AbortController().signal, event => {
+    void link.worker({ action: "watch", agents: items }, link.signal, event => {
       const item = delivery.parse(event);
       if ("cancel" in item) running.get(item.cancel)?.abort();
       else void execute(item).catch(e => console.warn("Workspace reply failed", e.message));
     }).catch(error => {
+      if (link.signal.aborted) return;
       published = "";
       for (const controller of running.values()) controller.abort();
       console.warn("Workspace stream closed", error.message);

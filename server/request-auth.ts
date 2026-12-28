@@ -348,7 +348,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   feature?: "sharedComputers" | "perBotLocalVm";
   memberOnly?: boolean;
 }> = [
-  { methods: ["GET", "POST"], path: /^\/api\/directory\/(?:agents|worker)$/, memberOnly: true },
+  { methods: ["GET", "POST"], path: /^\/api\/directory\/(?:agents|agents\/logout|worker)$/, memberOnly: true },
   { methods: ["GET", "POST"], path: /^\/api\/company\/(?:agents|people|exchanges)$/, memberOnly: true },
   { methods: ["GET"], path: /^\/api\/auth\/session$/ },
   { methods: ["GET"], path: /^\/api\/notifications$/ },
@@ -893,7 +893,7 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
     installation = redeemed?.installation;
     via = "ticket";
   } else if (cookie) {
-    const company = (path === "/api/directory/agents" || path === "/api/directory/worker" || path === "/api/company/agents" || path === "/api/company/people" || path === "/api/company/exchanges") && (method === "GET" || method === "POST");
+    const company = (path === "/api/directory/agents" || path === "/api/directory/agents/logout" || path === "/api/directory/worker" || path === "/api/company/agents" || path === "/api/company/people" || path === "/api/company/exchanges") && (method === "GET" || method === "POST");
     session = options.sessions.authenticate(cookie, company ? "company" : undefined);
     via = "cookie";
   }

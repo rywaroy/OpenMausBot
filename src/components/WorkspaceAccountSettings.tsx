@@ -1,0 +1,96 @@
+import { useEffect, useState } from "react";
+import { t } from "@/lib/i18n";
+import { api, ApiError } from "@/state/api";
+import { SettingsGroup } from "./SettingsPrimitives";
+
+const path = "/api/workspace/account";
+type Account = { origin?: string; email?: string; online: boolean; connected: boolean; revoked?: boolean };
+const field = "w-full min-w-0 rounded-lg border border-hairline bg-panel px-3 py-2 text-sm text-ink";
+const errors = ["invalid", "member", "bound", "code", "wait", "busy"] as const;
+
+export function WorkspaceAccountSettings() {
+  const [account, setAccount] = useState<Account>();
+  const [origin, setOrigin] = useState("");
+  const [email, setEmail] = useState("");
+  const [code, setCode] = useState("");
+  const [sent, setSent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    void api<Account>(path, { signal: controller.signal }).then(data => {
+      setAccount(data);
+      setEmail(data.email ?? "");
+      setOrigin(data.origin ?? "");
+    }).catch(e => {
+      if (!controller.signal.aborted && e.status !== 404 && e.status !== 403) setError(t("enterprise.server"));
+    });
+    return () => controller.abort();
+  }, []);
+  useEffect(() => {
+    if (!account?.connected || busy) return;
+    const controller = new AbortController();
+    const timer = setInterval(() => {
+      void api<Account>(path, { signal: controller.signal }).then(setAccount).catch(() => setAccount(old => old && { ...old, online: false }));
+    }, 5000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [account?.connected, busy]);
+
+  async function submit(action: "start" | "verify" | "logout") {
+    setError("");
+    setBusy(true);
+    try {
+      const data = await api<Account>(path, { method: "POST", body: JSON.stringify({ action, origin: origin.trim(), email: email.trim(), code }) });
+      setCode("");
+      setSent(action === "start");
+      if (action !== "start") {
+        setAccount(data);
+        setOrigin(data.origin ?? "");
+        setEmail(data.email ?? "");
+        if (data.revoked === false) setError(t("enterprise.localLogout"));
+      }
+    } catch (e) {
+      const key = errors.find(k => e instanceof ApiError && e.body?.error === k);
+      setError(t(key ? `enterprise.${key}` : "enterprise.server"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!account && !error) return null;
+  return <SettingsGroup label={t("enterprise.title")} block="enterprise">
+    <div className="space-y-3 rounded-xl border border-hairline bg-card p-4 text-sm text-ink">
+      {account?.connected ? <>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 break-words">
+            <p className="font-medium">{account.email ?? t("enterprise.linked")}</p>
+            <p className="text-ink-secondary">{account.origin}</p>
+          </div>
+          <span role="status">{t(account.online ? "enterprise.online" : "enterprise.reconnecting")}</span>
+        </div>
+        <button type="button" className="ui-button" disabled={busy} onClick={() => void submit("logout")}>{t("enterprise.logout")}</button>
+      </> : account && <form onSubmit={event => { event.preventDefault(); void submit(sent ? "verify" : "start"); }}>
+        <fieldset className="min-w-0 space-y-3" disabled={busy}>
+          <p className="text-ink-secondary">{t("enterprise.help")}</p>
+          <label className="block space-y-1"><span>{t("enterprise.address")}</span>
+            <input className={field} type="url" required readOnly={sent || !!account.email} placeholder="https://agent.example.com"
+              autoCapitalize="none" value={origin} onChange={e => setOrigin(e.target.value)} />
+          </label>
+          <label className="block space-y-1"><span>{t("enterprise.email")}</span>
+            <input className={field} type="email" autoComplete="email" required readOnly={sent || !!account.email}
+              value={email} onChange={e => setEmail(e.target.value)} />
+          </label>
+          {sent && <label className="block space-y-1"><span>{t("enterprise.otp")}</span>
+            <input className={field} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{8}" required
+              value={code} onChange={e => setCode(e.target.value.replace(/\s/g, ""))} />
+          </label>}
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="submit" className="ui-button ui-button-primary">{t(busy ? "enterprise.working" : sent ? "enterprise.join" : "enterprise.send")}</button>
+            {sent && <button type="button" className="ui-button" onClick={() => { setSent(false); setCode(""); setError(""); }}>{t("enterprise.back")}</button>}
+          </div>
+        </fieldset>
+      </form>}
+      {error && <p role="alert" className="text-danger">{error}</p>}
+    </div>
+  </SettingsGroup>;
+}

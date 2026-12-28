@@ -14,7 +14,7 @@ export const companyOrigin = z.string().url().transform(value => new URL(value))
   (url.protocol === "https:" || (url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))),
 "Use a company HTTPS origin or a local HTTP server.").transform(url => url.origin);
 
-const credentials = z.object({ origin: companyOrigin, people: z.literal(true).optional(), cookie: z.string().regex(/^[\w-]+=omb_sess_[\w-]+$/) });
+const credentials = z.object({ origin: companyOrigin, email: z.string().email().optional(), people: z.literal(true).optional(), cookie: z.string().regex(/^[\w-]+=omb_sess_[\w-]+$/) });
 const directory = z.object({ agents: z.array(z.object({
   id: z.string().regex(/^[\w-]{1,128}$/), name: z.string(), capabilities: z.array(z.string()),
 })) });
@@ -36,13 +36,14 @@ export function loadWorkspaceLink(dataDir: string) {
 }
 
 export function connectWorkspace(config: unknown, dataDir?: string) {
-  const { origin, cookie, people } = credentials.parse(config);
+  const { origin, cookie, people, email } = credentials.parse(config);
   async function request(signal: AbortSignal, body?: object, path = "agents", onEvent?: StreamEvent) {
     const response = await fetch(origin + (path.startsWith("agents") || path === "worker" ? "/api/directory/" : "/api/company/") + path, {
       method: body ? "POST" : "GET", redirect: "error", signal,
       headers: { origin, cookie, accept: onEvent ? "text/event-stream" : "application/json", "content-type": "application/json" },
       body: JSON.stringify(body),
     });
+    if (response.status === 401 && !signal.aborted) link.expired?.();
     if (!response.ok) throw new Error(`Directory request failed (HTTP ${response.status}).`);
     if (!onEvent) return response.json();
     const frames = new SseFrames(2_000_000);
@@ -58,11 +59,20 @@ export function connectWorkspace(config: unknown, dataDir?: string) {
     }
     throw new Error("Directory stream closed.");
   }
-  return directoryLink({ origin, cookie, people }, dataDir, request);
+  const link: WorkspaceLink = directoryLink({ origin, cookie, people, email }, dataDir, request);
+  return link;
 }
 
-export function directoryLink({ origin, cookie, people }: { origin: string; cookie: string; people?: boolean }, dataDir: string | undefined, request: DirectoryRequest) {
-  const index = localIndex(dataDir, { origin, cookie }, (version, keys) =>
+export function directoryLink({ origin, cookie, people, email }: { origin: string; cookie: string; people?: boolean; email?: string }, dataDir: string | undefined, send: DirectoryRequest) {
+  const lifetime = new AbortController();
+  let online = false;
+  const request: DirectoryRequest = async (signal, body, path, onEvent) => {
+    lifetime.signal.throwIfAborted();
+    const result = await send(AbortSignal.any([lifetime.signal, signal]), body, path, onEvent);
+    lifetime.signal.throwIfAborted();
+    return result;
+  };
+  const index = localIndex(dataDir, { origin, cookie: email ?? cookie }, (version, keys) =>
     request(AbortSignal.timeout(30000), keys && { keys }, "agents?index=" + version));
   function savedAgents(owner = "") {
     const saved = index.savedFor(owner);
@@ -74,6 +84,13 @@ export function directoryLink({ origin, cookie, people }: { origin: string; cook
   const exchange = people ? async (action?: PeerAction) => await request(AbortSignal.timeout(8000), action, "exchanges?active") as Mailbox : undefined;
   const members = () => request(AbortSignal.timeout(5000), undefined, "exchanges?directory") as Promise<Mailbox>;
   return {
+    origin, signal: lifetime.signal,
+    expired: undefined as (() => void) | undefined,
+    get online() { return online; },
+    close() { lifetime.abort(); index.close(); },
+    async logout() {
+      return request(AbortSignal.timeout(5000), {}, "agents/logout").then(() => true, () => false);
+    },
     exchange, members, chats: index.chats, savedFor: index.savedFor, history: index.history,
     worker: (body: object, signal: AbortSignal, onEvent?: StreamEvent) => request(signal, body, "worker", onEvent),
     people: people ? async () => await request(AbortSignal.timeout(8000), undefined, "people") as { items: { booked?: Appointment }[] } : undefined,
@@ -134,9 +151,15 @@ export function directoryLink({ origin, cookie, people }: { origin: string; cook
     },
     publish: undefined as (() => Promise<void>) | undefined,
     async sync(onChanged?: () => void) {
-      await this.publish?.();
       const before = JSON.stringify(savedAgents());
-      await index.refresh();
+      try {
+        await this.publish?.();
+        await index.refresh();
+        online = true;
+      } catch (error) {
+        online = false;
+        throw error;
+      }
       if (before !== JSON.stringify(savedAgents())) onChanged?.();
     },
     async pin(target: string, saved: boolean, owner = "") {

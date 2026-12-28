@@ -281,6 +281,7 @@ import { createPeerExchange } from "./peer-exchange.ts";
 import { directoryQuery } from "../shared/company-directory.ts";
 import { createPeerAssistant } from "./peer-assistant.ts";
 import { personalRoutes } from "./personal-plans.ts";
+import { workspaceAccount } from "./workspace-account.ts";
 import { loadWorkspaceLink } from "./workspace-link.ts";
 import { createTeamFilesRoutes } from "./routes/team-files.ts"; import { engineHomes } from "./engine-homes/engine-homes.ts"; import { audienceMember, baseBotId, layerId, memberAudience } from "./audience.ts"; import { createPersonRooms, createRoomReads, type OwnGroupFrames } from "./host/room-reads.ts"; import { createPersonBotOrder } from "./host/person-bot-order.ts"; import { createMeRoutes } from "./routes/me.ts"; import { cleanDisplayName, createOwnerDevices, createPersonNames, seedFromPairing, selfHostedMember } from "./host/person-names.ts"; import { createTeamPhoneRoutes } from "./routes/team-phone.ts"; import { settleCloudHome } from "./cloud-home-settle.ts"; import { CLOUD_NOBODY_KEY, CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts"; import { createTelegramHost } from "./host/telegram-host.ts"; import { createTeamSlackHost, type TeamSlackHostDeps } from "./host/team-slack-host.ts"; import { createTeamSlackMessages } from "./team-slack.ts"; import { createTeamSlackRoutes } from "./routes/team-slack.ts";
 import { createCloudMoveRoutes } from "./cloud-move-http.ts";
@@ -3865,7 +3866,7 @@ const questionRouting = createQuestionRouting({ store, handedInUnproven, active:
   answerLive: async (threadId, requestId, text) => await answerRequest(threadId, botForThread(store.botByThread(threadId)?.id ?? "", threadId)?.modelSelection.instanceId ?? "", requestId, "answer", text) === "answered", settleSignIns: (node) => signInSettle.answeredElsewhere(node),
   keptPrivate: (node, requester) => keptPrivate({ child: teamHost.privateTo(node.threadId), parent: teamHost.privateTo(requester.threadId) }),
   steer: async (threadId, text) => canSteerThread(threadId) ? steerThread(threadId, text) : "refused", mayReach: outsideLineage.mayReach, answeredByBot: (id) => coordinator.answeredByBot(id), wentToPerson: (id) => coordinator.wentToPerson(id), recordBotAnswer: (id, botId) => coordinator.recordBotAnswer(id, botId), farSide: (threadId) => cloudGuestDriven(threadId) || botApiThread(threadId) || linkLimits.held(threadId) !== null, levelOf: (botId, threadId) => roomTurnLevels.forRequest(threadId, botId, () => sourceApprovalMode(botId, threadId)) });
-const remoteDirectory = SELF_HOSTED ? loadWorkspaceLink(DATA_DIR) : undefined;
+let remoteDirectory = SELF_HOSTED ? loadWorkspaceLink(DATA_DIR) : undefined;
 let workspaceLink = remoteDirectory;
 const remoteTeammates = new RemoteTeammates(); const remoteHandoff = createRemoteHandoff({ get directory() { return workspaceLink; }, teammates: remoteTeammates, coordinator: () => coordinator, localBots: () => store.bots, botName: (id) => store.bot(id)?.name, outside: (threadId) => (outsideLineage.handsNoLevel(threadId) ? OUTSIDE_STAYS_HERE : undefined), file: join(DATA_DIR, "remote-teammate-work.json"), log: (line) => console.error(line) }); const handoffFiles = createHandoffFiles({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, botName: (id) => store.bot(id)?.name, node: (id) => coordinator.node(id), children: (id) => coordinator.children(id), discard: deleteAttachment, threadsReferencing, changes: (listener) => store.onChange(listener), log: (line) => console.error(line),
   worksInOwnFolder: (botId, threadId) => turnsRunInOwnFolder(botId, threadId, store.taskByThread(botId, threadId)?.cwd, store.bot(botId)?.cwd, Boolean(store.groupByThread(threadId))), vmHome: (botId) => localVmMode(cfg) === "per-bot" ? perBotLocalVmTarget(botId).workspaceDir : null, withheld: (child, parent) => Boolean(roomHandoffProblem(child, parent)) || keptPrivate({ child: teamHost.privateTo(child.threadId), parent: teamHost.privateTo(parent.threadId) }) });
@@ -9383,39 +9384,47 @@ const capabilityHost = {
   },
 };
 const hostsDirectory = !DESKTOP_MANAGED && (cfg.signIn?.members?.length || existsSync(join(DATA_DIR, "company-services.json")) || existsSync(join(DATA_DIR, "workspace.json")));
-if (peerExchange && (hostsDirectory || workspaceLink)) {
+let peerAssistant: ReturnType<typeof createPeerAssistant> | undefined;
+if (peerExchange) {
   const agents = workspaceAgents({
     dataDir: DATA_DIR, jobs: sideJobs, bot: id => store.bot(id), publish: () => remoteDirectory?.publish?.(),
     available: bot => !botHolds.text(bot.id, threadLanguage(bot.threadId)), ...capabilityHost,
   });
   const owner = (id: string) => directoryOwnerFor(id)!;
-  if (remoteDirectory) serveWorkspace(remoteDirectory, agents, owner);
-  if (hostsDirectory) {
-    const directory = agentDirectory({
-      dataDir: DATA_DIR, agents, people: peerExchange.entries, owner, live: id => sessions.isLive(id),
-      visible: (email, id) => visibleTo({ kind: "member", email }).bot(id),
-    });
-    workspaceLink ??= directory.local;
-    ROUTES.push(directory.route);
+  const directory = hostsDirectory ? agentDirectory({
+    dataDir: DATA_DIR, agents, people: peerExchange.entries, owner, live: id => sessions.isLive(id),
+    revoke(id, email) { sessions.revoke(id); peerExchange.disconnect(email); },
+    visible: (email, id) => visibleTo({ kind: "member", email }).bot(id),
+  }) : undefined;
+  if (directory) ROUTES.push(directory.route);
+  const notify = () => broadcast({ kind: "directory.chat" }, { adminOnly: true });
+  let personal: ReturnType<typeof personalRoutes>;
+  const refresh = () => void workspaceLink?.sync(notify).catch(error => console.warn("Directory sync:", error.message));
+  const poll = () => void peerAssistant?.poll().catch(error => console.warn("Personal agent sync:", error.message));
+  function connect(remote: typeof remoteDirectory) {
+    remoteDirectory = remote;
+    workspaceLink = remote ?? directory?.local;
+    if (remote) serveWorkspace(remote, agents, owner);
+    personal = personalRoutes(DATA_DIR, workspaceLink, directoryOwnerFor, event => broadcast(event, { adminOnly: true }));
+    peerAssistant = workspaceLink?.exchange && !workspaceTeam() ? createPeerAssistant({
+      dir: DATA_DIR, store, exchange: workspaceLink.exchange, directory: workspaceLink.members, personLabel: workspaceLink.personLabel,
+      ...capabilityHost,
+    }) : undefined;
+    refresh();
+    poll();
   }
-  ROUTES.push(agents.route);
-}
-if (peerExchange) ROUTES.push(peerExchange.route, personalRoutes(DATA_DIR, workspaceLink, directoryOwnerFor, event => broadcast(event, { adminOnly: true })));
-const peerAssistant = workspaceLink?.exchange && !workspaceTeam() ? createPeerAssistant({
-  dir: DATA_DIR, store, exchange: workspaceLink.exchange, directory: workspaceLink.members, personLabel: workspaceLink.personLabel,
-  ...capabilityHost,
-}) : undefined;
-if (workspaceLink) {
-  const refresh = () => void workspaceLink?.sync(() => broadcast({ kind: "directory.chat" }, { adminOnly: true })).catch(error => console.warn("Directory sync:", error.message));
-  void refresh();
+  connect(remoteDirectory);
+  ROUTES.push(peerExchange.route, ctx => personal(ctx),
+    async ctx => workspaceLink ? agents.route(ctx) : PASS,
+    async ctx => peerAssistant ? peerAssistant.route(ctx) : PASS);
+  if (!hostsDirectory && !workspaceTeam()) ROUTES.push(workspaceAccount(DATA_DIR, () => remoteDirectory, link => {
+    remoteDirectory?.close();
+    connect(link);
+    broadcast({ kind: "config", ...configStatus() });
+    notify();
+  }));
   setInterval(() => { if (!companyShutdown) refresh(); }, 15_000).unref();
-}
-if (peerAssistant) {
-  ROUTES.push(peerAssistant.route);
-  const timer = setInterval(() => {
-    if (!companyShutdown) void peerAssistant.poll().catch(error => console.warn("Personal agent sync:", error.message));
-  }, 3000);
-  timer.unref();
+  setInterval(() => { if (!companyShutdown) poll(); }, 3000).unref();
 }
 ROUTES.push(createTeamFilesRoutes({ files: teamFilesHost.files, actor: (auth) => auth.kind === "session" && auth.session.email ? { person: personKey(auth.session), admin: auth.scopes.includes("admin") } : null, personName: (person) => teamHost.personName(person), botName: (botId) => store.bot(botId)?.name })); ROUTES.push(createWebhookRoutes({ webhooks, ingress: webhookIngressStatus, visible: (auth) => visibleTo(viewerFor(auth)) }), botApi.routes, createRemoteTeammateRoutes({ teammates: remoteTeammates }));
 
@@ -11952,7 +11961,7 @@ ROUTES.push(createBotMessageRoutes({
   routines: () => routines, reviewSkillsNow: (botId, threadId, focus, later) => skillReviewEnabled(cfg) ? skillReview.reviewNow(botId, threadId, focus, later) : null, reviewSkillsLine: (botId, threadId, state) => { store.appendMessage(threadId, { role: "bot", kind: "text", text: serverLine(threadLanguage(threadId), state === "started" ? "server.skillReview.started" : state === "nothing" ? "server.skillReview.nothing" : state === "queued" ? "server.skillReview.queued" : "server.skillReview.failed"), from: { botId, name: store.bot(botId)?.name ?? "" } } as Parameters<typeof store.appendMessage>[1]); },
   fromPhone: phones.fromPhone, notePhoneSend: phones.noteSend,
   desktopManaged: DESKTOP_MANAGED, cloudHome: Boolean(CLOUD_HOME), DirectSendRefused,
-  peerResponse: peerAssistant?.respond, acceptDirectSend, directSendRefusal, startTurn, botApiRetry: botApi.retry, usageTriggerFor, messageSender, cloudGuestSendRefusal, cloudThreadRefusal, runOwners, runActor, resolveAccessRequest: (threadId, requestId, behavior, message) => lendingLifts?.resolve(threadId, requestId, behavior) ?? accessRequests.resolve(threadId, requestId, behavior, message), relayRefusal: CLOUD_TEAM ? (bot, email) => relayedSendRefusal(bot, email, Boolean(email && teamOwners.people?.list().some((one) => one.email === email && one.role !== "member"))) : undefined,
+  peerResponse: (...args) => peerAssistant?.respond(...args), acceptDirectSend, directSendRefusal, startTurn, botApiRetry: botApi.retry, usageTriggerFor, messageSender, cloudGuestSendRefusal, cloudThreadRefusal, runOwners, runActor, resolveAccessRequest: (threadId, requestId, behavior, message) => lendingLifts?.resolve(threadId, requestId, behavior) ?? accessRequests.resolve(threadId, requestId, behavior, message), relayRefusal: CLOUD_TEAM ? (bot, email) => relayedSendRefusal(bot, email, Boolean(email && teamOwners.people?.list().some((one) => one.email === email && one.role !== "member"))) : undefined,
   noAiRefusal: noAiNotice.refusal, skipBotForPersonMention: CLOUD_TEAM ? (bot, threadId, text, mentions) => isPeopleOnlyBotMention({ bot, isPrivateThread: teamHost.privateTo(threadId) !== null && conversationShares.readers(threadId) === null, text, mentions, allBots: store.bots, allBotNames: store.bots.filter((candidate) => !candidate.hidden).map((candidate) => candidate.name), people: teamMessages.mentionablePeople(), departmentMembers: readDepartmentMeta().members ?? {} }) : undefined, cardAnswerRefusal, commandRememberRefusal, requestBehavior, requestedTaskBot, botForThread, threadBusy,
   botAtThreadCapacity, parksBehindCoordination, activeGroupTurnForBot, runningTurnInstance, engineSteersImages, pendingComputerSelection, resolveReplyTarget,
   turnSelection, policyModelRefusal, clearUnattended, drainQueuedSends, answeringCardAs, resolveAndSendTrust, resolveAndSendTeamSetup, resolveAndSendMcp,
@@ -13060,7 +13069,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (!input.success) return json(res, 400, { error: "Invalid directory query." });
         const directory = internalCapability.directory ??= createDirectoryTurn();
         const query = { ...input.data, kind: directoryOwner ? "published" as const : input.data.kind, limit: 6, suggestNames: true };
-        const page = await directory.search(query, () => workspaceLink.search(query, false, directoryOwner));
+        const activeLink = workspaceLink;
+        const page = await directory.search(query, () => activeLink.search(query, false, directoryOwner));
         if (!directoryOwner && (input.data.owner || (input.data.kind === "person" && input.data.query))) {
           const name = page.entries[0]?.owner?.name;
           if (input.data.kind === "person" && page.total > 1 && name && page.entries.every(e => e.owner?.name === name)
@@ -14537,6 +14547,7 @@ const gracefulShutdown = createGracefulShutdown({
     () => {
       followupsReady = false;
       companyShutdown = true;
+      remoteDirectory?.close();
       // Before any provider is torn down, so what the teardown fails stays cut for the next start.
       coordinator.close(); botLink.close(); checkpointSeeds.stop(); checkpoints.stopCollections();
       noteTurnsCutByShutdown(); signInTrace?.stopping();
