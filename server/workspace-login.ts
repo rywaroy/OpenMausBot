@@ -15,9 +15,11 @@ export function workspaceLogin(dir: string, sessions: SessionRegistry, cookieNam
   const userId = "workspace:" + origin + "/" + email;
   const profile = { username: username ?? email, email };
 
-  function listen(current: () => WorkspaceLink | undefined, joinDirectory: (cookie: string, origin: string, email: string) => Promise<void>) {
+  function listen(busy: () => boolean, current: () => WorkspaceLink | undefined, joinDirectory: (cookie: string, origin: string, email: string) => Promise<void>) {
     process.once("disconnect", () => process.kill(process.pid, "SIGTERM"));
-    process.on("message", async ({ email: verified, name, username, cookie }: WorkspaceClaim) => {
+    process.on("message", async (message: WorkspaceClaim | "busy") => {
+      if (message === "busy") return process.send!({ busy: busy() });
+      const { email: verified, name, username, cookie } = message;
       try {
         if (verified !== email) throw Error("Workspace identity mismatch.");
         if (cookie) await joinDirectory(cookie, origin, email);

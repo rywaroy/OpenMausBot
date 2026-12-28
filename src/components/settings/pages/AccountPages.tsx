@@ -1,3 +1,4 @@
+import { useWorkspaceExit } from "../../use-workspace-exit";
 import { ArrowUpRight } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { CLOUD_PLAN_URL } from "@/lib/app-links";
@@ -24,6 +25,7 @@ export function AccountPage() {
   const { ctx, place, go } = useSettingsShell();
   const linkRequest = useStoreSelector((state) => state.appSettingsCloudLink), dispatch = useStoreDispatch();
   const { profile, session } = useYou();
+  const workspaceExit = useWorkspaceExit();
   const summary = useAccountSummary();
   const computer = useSwitchToComputer();
   const [signingOut, setSigningOut] = useState(false);
@@ -68,7 +70,10 @@ export function AccountPage() {
             </SettingRow>
           )}
         </SettingsRows>
-        {signingOut && <SignOutConfirm browser here={place.name} onConfirm={() => api("/api/auth/logout", { method: "POST" }).finally(() => location.reload())} onClose={() => setSigningOut(false)} />}
+        {workspaceExit.dialog}
+        {signingOut && <SignOutConfirm browser here={place.name} desktopWorkspace={session?.kind === "session" && session.workspaceMode === "desktop"}
+          onConfirm={session?.kind === "session" && session.workspaceUsername ? workspaceExit.leave
+            : () => api("/api/auth/logout", { method: "POST" }).finally(() => location.reload())} onClose={() => setSigningOut(false)} />}
       </SettingsGroup>
     )}
     {ctx.organization ? (

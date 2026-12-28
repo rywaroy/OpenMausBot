@@ -20,8 +20,8 @@ export interface TeamSession { id: string; name: string; role: string }
 
 export type SessionState =
   | { kind: "loopback"; trust?: "service"; speaker?: string }
-  | { kind: "session"; id: string; label: string; workspaceUsername?: string; workspaceId?: string; email?: string; scopes: string[]; expiresAt: number; cloudGuest?: true; openedThreads?: string[]; reactor?: string; speaker?: string; team?: TeamSession; teamSignIn?: string }
-  | { kind: "unauthenticated"; error: string; workspaceLogin?: true; errorKey?: string }
+  | { kind: "session"; id: string; label: string; workspaceUsername?: string; workspaceMode?: string; workspaceId?: string; email?: string; scopes: string[]; expiresAt: number; cloudGuest?: true; openedThreads?: string[]; reactor?: string; speaker?: string; team?: TeamSession; teamSignIn?: string }
+  | { kind: "unauthenticated"; error: string; workspaceLogin?: true; workspaceMode?: string; errorKey?: string }
   | { kind: "unreachable"; error: string };
 
 type SessionProfile = { name?: string; email?: string; avatarUrl?: string };
@@ -56,17 +56,18 @@ export async function readSessionState(fetchImpl: typeof serverFetch = serverFet
   }
   const body: unknown = await res.json().catch(() => ({}));
   const record = Object(body) as Record<string, unknown>;
+  const workspaceMode = typeof record.workspaceMode === "string" ? record.workspaceMode : undefined;
   if (res.status === 401 || res.status === 403) {
     const fallback = typeof record.error === "string" ? record.error : `${res.status}`;
     const errorKey = typeof record.errorKey === "string" && record.errorKey.startsWith("serverError.") ? record.errorKey : undefined;
-    return { kind: "unauthenticated", ...(record.code === "workspace_login" && { workspaceLogin: true }), error: serverErrorText(body, fallback), ...(errorKey ? { errorKey } : {}) };
+    return { kind: "unauthenticated", ...(record.code === "workspace_login" && { workspaceLogin: true, workspaceMode }), error: serverErrorText(body, fallback), ...(errorKey ? { errorKey } : {}) };
   }
   if (!res.ok) return { kind: "unreachable", error: `${res.status} ${res.statusText}` };
   if (record.kind === "session" && typeof record.id === "string") {
     return {
       kind: "session",
       id: record.id,
-      ...(typeof record.workspaceUsername === "string" && { workspaceUsername: record.workspaceUsername, workspaceId: typeof record.environmentId === "string" ? record.environmentId : undefined }),
+      ...(typeof record.workspaceUsername === "string" && { workspaceUsername: record.workspaceUsername, workspaceMode, workspaceId: typeof record.environmentId === "string" ? record.environmentId : undefined }),
       label: typeof record.label === "string" ? record.label : "",
       ...(typeof record.email === "string" ? { email: record.email } : {}),
       scopes: Array.isArray(record.scopes) ? record.scopes.filter((s): s is string => typeof s === "string") : [],
@@ -266,4 +267,8 @@ export function watchWorkspace(id?: string) {
 export function reloadWorkspace() {
   tabs?.postMessage("changed");
   location.replace("/");
+}
+
+export function workspaceModeLabel(mode?: string) {
+  return mode === "service" ? t("enterprise.serviceMode") : mode === "lab" ? t("enterprise.labMode") : t("enterprise.desktopMode");
 }

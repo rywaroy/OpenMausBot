@@ -74,7 +74,7 @@ async function chooseRoot(): Promise<React.ReactNode> {
     if (session.workspaceLogin) {
       watchWorkspace();
       const { WorkspaceLogin } = await import("./components/WorkspaceLogin");
-      return <WorkspaceLogin />;
+      return <WorkspaceLogin mode={session.workspaceMode} />;
     }
     if (session.errorKey === "serverError.auth.teamLeft" || session.error === TEAM_LEFT_REFUSAL) {
       signInGateShown("team_left");

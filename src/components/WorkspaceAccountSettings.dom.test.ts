@@ -42,3 +42,23 @@ it("signs in to a directory and retains the bound account on logout", async ({ o
   expect(requests.at(-1)?.action).toBe("logout");
   expect(input("input[type=email]").readOnly).toBe(true);
 });
+
+it("keeps running tasks until the workspace owner explicitly stops them", async ({ onTestFinished }) => {
+  const { ApiError } = await import("@/state/api");
+  const busy = Object.assign(new ApiError("Busy", 409), { body: { code: "workspace_busy" } });
+  api.mockResolvedValueOnce({ managed: "ada", mode: "desktop", connected: true, online: true })
+    .mockRejectedValueOnce(busy).mockRejectedValueOnce(busy).mockImplementationOnce(() => new Promise(() => {}));
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  onTestFinished(() => { act(() => root.unmount()); host.remove(); });
+  await act(async () => root.render(createElement(WorkspaceAccountSettings)));
+  const click = (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click());
+  await click("button");
+  expect(api.mock.calls.at(-1)?.[0]).toBe("/api/auth/logout");
+  await click("[data-autofocus]");
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  await click("button");
+  await click("[data-sign-out-confirm]");
+  expect(api.mock.calls.at(-1)?.[0]).toBe("/api/auth/logout?cancel=1");
+});

@@ -93,6 +93,10 @@ export function createPeerExchange(dir: string) {
     const members = readMembers();
     const member = members.find(m => m.email === email);
     if (!email || !member) return json(res, 403, { error: "Directory membership required." });
+    if (method === "POST" && url.searchParams.has("offline")) {
+      lastSeen.delete(email);
+      return json(res, 200, { ok: true });
+    }
     const contact = (m: Member) => {
       const allowed = visible(member, m.email);
       return { id: m.email, name: m.name, department: m.department,

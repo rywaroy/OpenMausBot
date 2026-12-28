@@ -9390,6 +9390,11 @@ const hostsDirectory = !DESKTOP_MANAGED && (cfg.signIn?.members?.length || exist
 const managedLogin = process.env.OMB_WORKSPACE_CLIENT
   ? workspaceLogin(DATA_DIR, sessions, SESSION_COOKIE) : undefined;
 let personalAccount: ReturnType<typeof workspaceAccount> | undefined;
+let servingWorkspace: (() => boolean) | undefined;
+function workspaceBusy() {
+  return store.bots.some(bot => botHasActiveTurn(bot.id)) || store.groups.some(groupIsWorking) ||
+    !!routines?.hasActiveRuns() || !!servingWorkspace?.() || !!peerAssistant?.busy();
+}
 let peerAssistant: ReturnType<typeof createPeerAssistant> | undefined;
 if (peerExchange) {
   const agents = workspaceAgents({
@@ -9410,7 +9415,7 @@ if (peerExchange) {
   function connect(remote: typeof remoteDirectory) {
     remoteDirectory = remote;
     workspaceLink = remote ?? directory?.local;
-    if (remote) serveWorkspace(remote, agents, owner);
+    servingWorkspace = remote && serveWorkspace(remote, agents, owner);
     personal = personalRoutes(DATA_DIR, workspaceLink, directoryOwnerFor, event => broadcast(event, { adminOnly: true }));
     peerAssistant = workspaceLink?.exchange && !workspaceTeam() ? createPeerAssistant({
       dir: DATA_DIR, store, exchange: workspaceLink.exchange, directory: workspaceLink.members, personLabel: workspaceLink.personLabel,
@@ -12701,9 +12706,13 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     }
     if (managedLogin && !path.startsWith("/api/internal/") &&
       (gate.auth?.kind !== "session" || gate.auth.session.userId !== managedLogin.userId)) {
-      return json(res, 401, { error: "Sign in to your workspace.", code: "workspace_login" });
+      return json(res, 401, { error: "Sign in to your workspace.", code: "workspace_login", workspaceMode: process.env.OMB_WORKSPACE_CLIENT });
     }
     if (!gate.auth) return json(res, gate.status, { error: gate.error, ...userErrorFields(gate), ...(gate.code ? { code: gate.code } : {}) });
+    if (process.env.OMB_WORKSPACE_CLIENT === "desktop" && method === "POST" && path === "/api/auth/logout" &&
+        url.searchParams.get("cancel") !== "1" && workspaceBusy()) {
+      return json(res, 409, { error: "Workspace has active tasks.", code: "workspace_busy" });
+    }
     if (cloudPower && gate.auth.kind === "session") cloudPower.request(path, req.headers, res); // someone using a Cloud home keeps it awake
     const auth = gate.auth;
     if (HOSTED_WORKSPACE && auth.kind === "session") {
@@ -12743,7 +12752,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           : {
               kind: "session",
               id: auth.session.id,
-              ...(managedLogin && { workspaceUsername: managedLogin.profile.username }),
+              ...(managedLogin && { workspaceUsername: managedLogin.profile.username, workspaceMode: process.env.OMB_WORKSPACE_CLIENT }),
               label: auth.session.label,
               scopes: auth.scopes,
               expiresAt: auth.session.expiresAt,
@@ -14499,7 +14508,7 @@ if (CLOUD_HOME) registerCloudPower(cloudPower = createCloudPower({ dataDir: DATA
 
 botLink.start(); let pausedSent = starterAwake.paused().join(); store.onChange((change) => { if (change.type === "bot.deleted") botHolds.forget("bot", change.botId); if (change.type !== "bot" && change.type !== "bot.deleted") return; const paused = starterAwake.paused().join(); if (paused !== pausedSent) { pausedSent = paused; broadcast({ kind: "config", ...configStatus() }); } });
 server.listen(PORT, listenHost(server), async () => {
-  managedLogin?.listen(() => remoteDirectory, personalAccount!.joinDirectory);
+  managedLogin?.listen(workspaceBusy, () => remoteDirectory, personalAccount!.joinDirectory);
   utilityParentPort?.seal(); companyRuntimeReady(); cloudHealth?.speed.ready(); signInTrace?.recover(); void tailnetShare.start(process.env); void lanShare.start();
   console.log(`openmausbot server on http://127.0.0.1:${PORT}`); publishListenUrl(server, DATA_DIR); launchListening(); startThreadRows(); // thread rows (registry-dual.ts): after listening, never on the way to it
   personWaits.boot(); handoffRequests.boot(); browserSweep.start(); startCloudTeamPolicy({ cloudHome: CLOUD_HOME, dataDir: DATA_DIR, managed: managedPolicy, sessions }); if (CLOUD_TEAM) { let rosterModels: { engine: string; id: string; label: string }[] = []; const readModels = () => void registry.describe({ known: true }).then((all) => { rosterModels = selectableInstances<SelectableInstance>(all).filter((one) => one.enabled !== false).flatMap((one) => one.models.options.filter((option) => !option.custom).map((option) => ({ engine: one.driverKind, id: option.id, label: option.label || option.id }))); }, () => {}); readModels(); setTeamModels(() => { readModels(); return rosterModels; }); } startCloudTeamRoster({ cloudHome: CLOUD_HOME, sessions }); moveFreeze.hold(() => appTriggers.start(), () => void appTriggers.stop()); startCloudHomeConnectedApps({ cloudHome: CLOUD_HOME !== null, dataDir: DATA_DIR, cloudGrant: CLOUD_ENV.OMB_CLOUD_CONNECTED_APPS_GRANT, ownKey: () => composio.connectionMode(cfg) === "self-hosted", apply: (access) => { composio.setManagedBrokerAccess(access); broadcast({ kind: "config", ...configStatus() }); } });
@@ -14589,6 +14598,7 @@ const gracefulShutdown = createGracefulShutdown({
       webhookIngress?.server.close(); webhookIngress?.socketServer?.close(); botApi.close();
       tunnelListener?.close(); void tailnetShare.close(); void lanShare.close(); phoneRelay?.stop(); stopCloudHomeConnectedApps();
     },
+    () => managedLogin && remoteDirectory?.offline(),
     () => phoneScreen.closeAll(),
     async () => { await managedDesktop.close(); await registry.disposeAll(); },
     async () => { await dataEngine.closeAll().catch((error) => console.warn("data: close failed", error)); },

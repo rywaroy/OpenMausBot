@@ -1,15 +1,17 @@
-import { reloadWorkspace } from "@/lib/session";
+import { useWorkspaceExit } from "./use-workspace-exit";
+import { workspaceModeLabel } from "@/lib/session";
 import { useEffect, useState } from "react";
 import { t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { SettingsGroup } from "./SettingsPrimitives";
 
 const path = "/api/workspace/account";
-type Account = { managed?: string; origin?: string; email?: string; online: boolean; connected: boolean; revoked?: boolean };
+type Account = { managed?: string; mode?: string; origin?: string; email?: string; online: boolean; connected: boolean; revoked?: boolean };
 const field = "w-full min-w-0 rounded-lg border border-hairline bg-panel px-3 py-2 text-sm text-ink";
 const errors = ["invalid", "member", "bound", "code", "wait", "busy"] as const;
 
 export function WorkspaceAccountSettings() {
+  const workspaceExit = useWorkspaceExit();
   const [account, setAccount] = useState<Account>();
   const [origin, setOrigin] = useState("");
   const [email, setEmail] = useState("");
@@ -62,9 +64,10 @@ export function WorkspaceAccountSettings() {
   return <SettingsGroup label={t("enterprise.title")} block="enterprise">
     <div className="space-y-3 rounded-xl border border-hairline bg-card p-4 text-sm text-ink">
       {account?.managed ? <>
-        <p className="font-medium">{account.managed}</p>
+        <p className="font-medium">{account.managed} · {workspaceModeLabel(account.mode)}</p>
+        {workspaceExit.dialog}
         <p className="break-words text-ink-secondary">{account.email} · {t(account.online ? "enterprise.online" : "enterprise.reconnecting")}</p>
-        <button type="button" className="ui-button" onClick={() => void api("/api/auth/logout", { method: "POST" }).then(reloadWorkspace)}>
+        <button type="button" className="ui-button" onClick={() => void workspaceExit.leave()}>
           {t("enterprise.switch")}
         </button>
       </> : account?.connected ? <>

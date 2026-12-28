@@ -166,4 +166,5 @@ export function serveWorkspace(link: WorkspaceLink, agents: ReturnType<typeof wo
     });
   }
   link.publish = update;
+  return () => running.size > 0;
 }

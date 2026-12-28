@@ -1,7 +1,7 @@
 import { fork, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer as probe, type AddressInfo } from "node:net";
 import { homedir } from "node:os";
@@ -21,9 +21,16 @@ const root = resolve(process.env.OMB_WORKSPACES_DIR || join(homedir(), ".openmau
 const staticDir = resolve(process.env.OMB_STATIC_DIR || "dist");
 const port = Number(process.env.OMB_PORT || 28610);
 const host = "127.0.0.1:" + port;
-const browserCookie = "omb_client_" + port;
+const mode = z.enum(["desktop", "service", "lab"]).parse(process.env.OMB_WORKSPACE_MODE ?? "desktop");
+const serviceAccounts = mode === "service"
+  ? new Set(workspaceIdentity.shape.email.array().min(1).parse((process.env.OMB_SERVICE_ACCOUNTS ?? "").split(",").map(s => s.trim())))
+  : undefined;
+const browserCookie = "omb_client_" + mode + "_" + port;
+const desktopFile = join(root, ".desktop-" + port);
+const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+let desktopSession = mode === "desktop" && existsSync(desktopFile) ? readFileSync(desktopFile, "utf8") : undefined;
 const member = z.object({ email: workspaceIdentity.shape.email, name: z.string() });
-const keyFor = (email: string) => createHash("sha256").update(origin + "/" + email).digest("hex");
+const keyFor = (email: string) => digest(origin + "/" + email);
 type Worker = { child: ChildProcess; port: number; cookieName: string };
 const directories = new Map<string, string>();
 const workers = new Map<string, Promise<Worker>>();
@@ -35,7 +42,7 @@ for (const entry of readdirSync(root, { withFileTypes: true })) {
   const file = join(dir, "company-account.json");
   if (!entry.isDirectory() || !existsSync(file)) continue;
   const identity = workspaceIdentity.parse(JSON.parse(readFileSync(file, "utf8")));
-  if (identity.origin !== origin) continue;
+  if (identity.origin !== origin || (serviceAccounts && !serviceAccounts.has(identity.email))) continue;
   const key = keyFor(identity.email);
   if (directories.has(key)) throw Error("Duplicate local workspace binding: " + dir);
   directories.set(key, dir);
@@ -66,7 +73,7 @@ async function boot(key: string, dir: string): Promise<Worker> {
   const [app, webhook] = await Promise.all([localPort(), localPort()]);
   const child = fork(new URL("./index.ts", import.meta.url), [], {
     env: { ...process.env, HOME: dir, OMB_DATA_DIR: dir, OMB_PORT: String(app), OMB_WEBHOOK_PORT: String(webhook),
-      OMB_LAN: "0", OMB_DEV_TRUST_LOCAL_BROWSER: "0", OMB_WORKSPACE_CLIENT: "1",
+      OMB_LAN: "0", OMB_DEV_TRUST_LOCAL_BROWSER: "0", OMB_WORKSPACE_CLIENT: mode,
       XDG_CONFIG_HOME: join(dir, ".config"), XDG_CACHE_HOME: join(dir, ".cache"), XDG_DATA_HOME: join(dir, ".local/share") },
   });
   children.add(child);
@@ -75,12 +82,24 @@ async function boot(key: string, dir: string): Promise<Worker> {
     workers.delete(key);
   });
   const { cookieName } = await reply(child);
+  if (mode === "service") child.once("exit", () => {
+    if (server.listening) void worker(key, dir).catch(() => console.warn("Failed to restart service workspace", dir));
+  });
   return { child, cookieName, port: app };
 }
 
 function worker(key: string, dir: string) {
   if (!workers.has(key)) workers.set(key, boot(key, dir));
   return workers.get(key)!;
+}
+
+let releasing: Promise<unknown> | undefined;
+function releaseDesktop(child: ChildProcess) {
+  desktopSession = undefined;
+  rmSync(desktopFile, { force: true });
+  releasing = once(child, "exit").finally(() => { releasing = undefined; });
+  child.kill("SIGTERM");
+  return releasing;
 }
 
 let signingIn = false;
@@ -101,13 +120,24 @@ async function login(req: IncomingMessage, res: ServerResponse) {
       body: JSON.stringify({ ...input.data, join }),
     });
     // A username can change owners. Only the directory can select the bound email.
-    const needsLink = ![...directories.values()].some(linked);
+    const needsLink = !serviceAccounts && ![...directories.values()].some(linked);
     const response = await authenticate(needsLink);
     if (response.status === 429) return json(res, 429, { error: "wait" });
     if (response.status === 401) return json(res, 401, { error: "credentials" });
     if (!response.ok) return json(res, 502, { error: "server" });
     const { email, name } = member.parse(await response.json());
+    if (serviceAccounts && !serviceAccounts.has(email)) return json(res, 403, { error: "service_account" });
     const key = keyFor(email);
+    if (mode === "desktop") {
+      await releasing;
+      for (const [previous, ready] of workers) {
+        if (previous === key) continue;
+        const { child } = await ready;
+        child.send("busy");
+        if ((await reply(child)).busy) return json(res, 409, { error: "workspace_busy" });
+        await releaseDesktop(child);
+      }
+    }
     let dir = directories.get(key);
     let cookie: string | undefined;
     if (!linked(dir)) {
@@ -124,8 +154,16 @@ async function login(req: IncomingMessage, res: ServerResponse) {
     }
     const { child } = await worker(key, dir);
     child.send({ email, name, username, cookie } satisfies WorkspaceClaim);
-    const ticket: WorkspaceTicket = await reply(child);
-    res.setHeader("set-cookie", serializeSessionCookie(browserCookie, key + "." + ticket.token,
+    const ticket: WorkspaceTicket = await reply(child).catch(async error => {
+      if (mode === "desktop" && child.exitCode === null && !child.signalCode) await releaseDesktop(child);
+      throw error;
+    });
+    const value = key + "." + ticket.token;
+    if (mode === "desktop") {
+      desktopSession = digest(value);
+      writeFileAtomic(desktopFile, desktopSession, { mode: 0o600 });
+    }
+    res.setHeader("set-cookie", serializeSessionCookie(browserCookie, value,
       { secure: false, maxAgeSeconds: ticket.maxAgeSeconds }));
     json(res, 200, { ok: true });
   } finally {
@@ -137,6 +175,7 @@ async function upstream(req: IncomingMessage) {
   const value = parseCookies(req.headers.cookie).get(browserCookie);
   if (!value) return;
   const [key, token] = value.split(".");
+  if (mode === "desktop" && (desktopSession !== digest(value) || (signingIn && !workers.has(key)))) return;
   const dir = directories.get(key);
   if (!dir || !token) return;
   const target = await worker(key, dir);
@@ -148,16 +187,29 @@ const server = createServer(async (req, res) => {
   if (req.headers.host !== host || isProxied(req)) return json(res, 403, { error: "origin" });
   try {
     const path = new URL(req.url!, "http://" + host).pathname;
+    if (req.method === "GET" && path === "/api/workspace/mode") return json(res, 200, { mode });
     if (req.method === "POST" && path === "/api/workspace/login") return await login(req, res);
     if (req.method === "GET" && !path.startsWith("/api/") && serveStatic(res, path, staticDir, req)) return;
     const route = await upstream(req);
-    if (!route) return json(res, 401, { error: "Sign in required.", code: "workspace_login" });
+    if (!route) return json(res, 401, { error: "Sign in required.", code: "workspace_login", workspaceMode: mode });
     const proxy = request(route.options, response => {
       const cookies = response.headers["set-cookie"];
       if (cookies) {
         const prefix = route.target.cookieName + "=";
         response.headers["set-cookie"] = cookies.filter(c => c.startsWith(prefix))
           .map(c => browserCookie + "=" + route.key + "." + c.slice(prefix.length));
+      }
+      if (mode === "desktop" && path === "/api/auth/session" && response.statusCode === 401 && !releasing) {
+        void releaseDesktop(route.target.child);
+      }
+      if (mode === "desktop" && req.method === "POST" && path === "/api/auth/logout" && response.statusCode === 200) {
+        response.resume();
+        const exit = releasing ?? releaseDesktop(route.target.child);
+        void exit.then(() => {
+          res.setHeader("set-cookie", response.headers["set-cookie"]!);
+          json(res, 200, { ok: true });
+        });
+        return;
       }
       res.writeHead(response.statusCode!, response.headers);
       response.pipe(res);
@@ -194,7 +246,8 @@ server.on("upgrade", async (req, socket, head) => {
 });
 
 server.listen(port, "127.0.0.1", () => {
-  console.log("OpenMausBot client http://" + host);
+  console.log("OpenMausBot client http://" + host, mode);
+  if (mode === "desktop") return;
   for (const [key, dir] of directories) {
     if (existsSync(join(dir, "company-link.json"))) void worker(key, dir).catch(() => console.warn("Failed to resume workspace", dir));
   }

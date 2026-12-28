@@ -88,6 +88,9 @@ export function directoryLink({ origin, cookie, people, email }: { origin: strin
     expired: undefined as (() => void) | undefined,
     get online() { return online; },
     close() { lifetime.abort(); index.close(); },
+    async offline() {
+      if (people) await send(AbortSignal.timeout(2000), {}, "exchanges?offline");
+    },
     async logout() {
       return request(AbortSignal.timeout(5000), {}, "agents/logout").then(() => true, () => false);
     },

@@ -197,6 +197,7 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
     if (!allowed(person).some(g => fingerprint(g) === fingerprint(grant))) return { kind: "result" as const, id: x.id, result: "授权已撤回。" };
     return { kind: "result" as const, id: x.id, result: answer.result };
   }
+  let serving = false;
   let polling = false;
   async function poll() {
     if (polling || !personal()) return;
@@ -214,6 +215,7 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
           save();
         }
         if (x.state === "pending" && x.to === self) {
+          serving = true;
           const answer = await provide(x, person)
             .catch(() => ({ kind: "result" as const, id: x.id, result: "对方的能力暂时无法完成查询。" }));
           await exchange(answer);
@@ -230,6 +232,7 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
         if (x.state === "review" && !x.approvals.includes(self)) {
           entry.prompt = post(thread, "我和" + name + "的个人 Agent 找到了双方都可用的方案。\n\n" + x.selected.label + "\n\n你同意吗？回复「确认」或「拒绝」。双方确认后才会执行。");
         } else if (x.state === "done") {
+          serving = true;
           const { evidence } = await run(grant, x.offer.args, { x, self }, { id: x.id, option: x.selected });
           post(thread, "你和" + name + "都已确认。" + evidence);
         } else if (x.state === "declined") post(thread, "与" + name + "的这次提议已取消。");
@@ -238,6 +241,7 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
         save();
       }
     } finally {
+      serving = false;
       polling = false;
     }
   }
@@ -290,5 +294,5 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
       await poll();
     };
   }
-  return { invoke, poll, respond, route: sharing.route };
+  return { invoke, poll, respond, route: sharing.route, busy: () => serving };
 }

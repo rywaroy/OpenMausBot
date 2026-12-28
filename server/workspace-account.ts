@@ -45,7 +45,7 @@ export function workspaceAccount(dir: string, current: () => WorkspaceLink | und
   }
   const status = () => {
     const link = current();
-    return { managed: managed?.profile.username, origin: link?.origin ?? bound?.origin, email: bound?.email, connected: !!link, online: link?.online ?? false };
+    return { managed: managed?.profile.username, mode: process.env.OMB_WORKSPACE_CLIENT, origin: link?.origin ?? bound?.origin, email: bound?.email, connected: !!link, online: link?.online ?? false };
   };
   const route: RouteHandler = async ({ req, res, path, method, auth, readBody, json }) => {
     if (path !== "/api/workspace/account") return PASS;
