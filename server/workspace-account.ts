@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { writeFileAtomic } from "./atomic.ts";
 import { companyOrigin, connectWorkspace, type WorkspaceLink } from "./workspace-link.ts";
+import type { workspaceLogin } from "./workspace-login.ts";
 import { PASS, type RouteHandler } from "./routes/pass.ts";
 
 const account = z.object({ origin: companyOrigin, email: z.string().trim().email().toLowerCase() });
@@ -12,7 +13,7 @@ const action = z.discriminatedUnion("action", [
   z.object({ action: z.literal("logout") }),
 ]);
 
-export function workspaceAccount(dir: string, current: () => WorkspaceLink | undefined, change: (link?: WorkspaceLink) => void) {
+export function workspaceAccount(dir: string, current: () => WorkspaceLink | undefined, change: (link?: WorkspaceLink) => void, managed?: ReturnType<typeof workspaceLogin>) {
   const file = join(dir, "company-link.json");
   const binding = join(dir, "company-account.json");
   let bound = existsSync(binding) ? account.parse(JSON.parse(readFileSync(binding, "utf8"))) : undefined;
@@ -24,14 +25,33 @@ export function workspaceAccount(dir: string, current: () => WorkspaceLink | und
   }
   const initial = current();
   if (bound && initial) initial.expired = disconnect;
+  if (managed && ((initial && !bound) || (bound && (bound.origin !== managed.origin || bound.email !== managed.profile.email)))) {
+    throw Error("Login configuration does not match the workspace binding.");
+  }
+  async function joinDirectory(response: Response, origin: string, email: string) {
+    const config = { origin, email, people: true, cookie: response.headers.getSetCookie()[0]?.split(";")[0] };
+    const next = connectWorkspace(config, dir);
+    try {
+      if ((await next.members()).self !== email) throw Error("Invalid workspace member");
+      await next.sync();
+      save(binding, { origin, email });
+      bound = { origin, email };
+      save(file, config);
+      next.expired = disconnect;
+      change(next);
+    } finally {
+      if (current() !== next) next.close();
+    }
+  }
   const status = () => {
     const link = current();
-    return { origin: link?.origin ?? bound?.origin, email: bound?.email, connected: !!link, online: link?.online ?? false };
+    return { managed: managed?.profile.username, origin: link?.origin ?? bound?.origin, email: bound?.email, connected: !!link, online: link?.online ?? false };
   };
   const route: RouteHandler = async ({ req, res, path, method, auth, readBody, json }) => {
     if (path !== "/api/workspace/account") return PASS;
     if (!auth.scopes.includes("admin") || (auth.kind !== "session" && auth.kind !== "loopback")) return json(res, 403, { error: "Owner access required." });
     if (method === "GET") return json(res, 200, status());
+    if (managed) return json(res, 409, { error: "bound" });
     if (method !== "POST" || !req.headers["content-type"]?.startsWith("application/json")) return json(res, 400, { error: "Send JSON." });
     const parsed = action.safeParse(await readBody(req, 4096));
     if (!parsed.success) return json(res, 400, { error: "invalid" });
@@ -65,19 +85,7 @@ export function workspaceAccount(dir: string, current: () => WorkspaceLink | und
       if (input.action === "start") return json(res, 200, { sent: true });
       const result = z.object({ companyLink: z.literal(true), session: z.object({ email: z.literal(email) }) }).safeParse(await response.json());
       if (!result.success) return json(res, 502, { error: "server" });
-      const config = { origin, email, people: true, cookie: response.headers.getSetCookie()[0]?.split(";")[0] };
-      const next = connectWorkspace(config, dir);
-      try {
-        if ((await next.members()).self !== email) return json(res, 400, { error: "member" });
-        await next.sync();
-        save(binding, { origin, email });
-        bound = { origin, email };
-        save(file, config);
-        next.expired = disconnect;
-        change(next);
-      } finally {
-        if (current() !== next) next.close();
-      }
+      await joinDirectory(response, origin, email);
       return json(res, 200, status());
     } catch (error) {
       console.warn("Workspace sign-in failed", error instanceof Error ? error.name : "unknown");
@@ -86,5 +94,5 @@ export function workspaceAccount(dir: string, current: () => WorkspaceLink | und
       busy = false;
     }
   };
-  return route;
+  return { route, joinDirectory };
 }

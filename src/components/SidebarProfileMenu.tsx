@@ -665,7 +665,9 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
   const help = useHelpActions(() => triggerRef.current?.closest("button")?.focus());
   const plan = usePlanEntry(session);
 
-  const profile = profileForSession(configProfile, session);
+  const workspace = session?.kind === "session" && session.workspaceUsername;
+  const profile = session?.kind === "session" && workspace ? { name: session.label, avatarUrl: configProfile?.avatarUrl, email: workspace }
+    : profileForSession(configProfile, session);
   const name = profileLabel(profile);
   const remote = window.ogb?.remoteClient?.active === true;
   const places = usePlaces(), besideRail = railShown(places);
@@ -702,7 +704,10 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
     plan: plan ? { key: "plan", label: t("settings.page.plan"), ...(plan.line ? { subtitle: plan.line } : {}), icon: <CreditCard size={16} />, onSelect: plan.open } : null,
     switchPlace: switchPlaceOffered(places) && desktop && !remote && window.ogb?.workspaces && account?.place.switchable
       ? { key: "switch-place", label: t("sidebar.menu.switchPlace"), icon: <ArrowLeftRight size={16} />, chevron: true, onSelect: account.place.openMenu } : null,
-    accounts: accountMenuItems(accounts),
+    accounts: workspace ? [{
+      key: "switch-workspace", label: t("enterprise.switch"), icon: <ArrowLeftRight size={16} />,
+      onSelect: () => void api("/api/auth/logout", { method: "POST" }).finally(() => location.replace("/")),
+    }] : accountMenuItems(accounts),
     // Simple's own places to go, at every width: the phone's round avatar has them too.
     ...(account || (circle && !advancedMode) ? { simple: {
       tools: toolMenuItems({

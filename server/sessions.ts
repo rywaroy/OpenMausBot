@@ -692,7 +692,7 @@ export class SessionRegistry {
   }
 
   /** `expiresInMs`: a sign-in that ends that soon, never renewed. */
-  issue(input: { companyLink?: true | "people"; label: string; scopes: Scope[]; userId?: string; email?: string; expiresInMs?: number; installation?: string }): { token: string; session: PublicSession } {
+  issue(input: { companyLink?: true | "people"; cookieOnly?: true; label: string; scopes: Scope[]; userId?: string; email?: string; expiresInMs?: number; installation?: string }): { token: string; session: PublicSession } {
     return this.issueAccount(input);
   }
 
@@ -733,7 +733,7 @@ export class SessionRegistry {
     }, "portal");
   }
 
-  private issueAccount(input: { companyLink?: true | "people"; label: string; scopes: Scope[]; userId?: string; email?: string; expiresInMs?: number; installation?: string }, membershipAuthority?: "portal"): { token: string; session: PublicSession } {
+  private issueAccount(input: { companyLink?: true | "people"; cookieOnly?: true; label: string; scopes: Scope[]; userId?: string; email?: string; expiresInMs?: number; installation?: string }, membershipAuthority?: "portal"): { token: string; session: PublicSession } {
     this.refusePersonal(input.scopes);
     this.prune();
     const now = this.now();
@@ -749,6 +749,7 @@ export class SessionRegistry {
     };
     if (input.expiresInMs !== undefined) record.fixedTerm = true;
     if (input.companyLink) record.companyLink = input.companyLink;
+    if (input.cookieOnly) record.cookieOnly = true;
     if (input.userId) record.userId = input.userId;
     if (input.email) record.email = input.email;
     if (membershipAuthority) record.membershipAuthority = membershipAuthority;

@@ -71,6 +71,10 @@ async function chooseRoot(): Promise<React.ReactNode> {
   }
   const session = await readSessionState();
   if (session.kind === "unauthenticated") {
+    if (session.workspaceLogin) {
+      const { WorkspaceLogin } = await import("./components/WorkspaceLogin");
+      return <WorkspaceLogin />;
+    }
     if (session.errorKey === "serverError.auth.teamLeft" || session.error === TEAM_LEFT_REFUSAL) {
       signInGateShown("team_left");
       return framed(<TeamLeftPage team={await teamName()} />);

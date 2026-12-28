@@ -10,8 +10,8 @@ services:
       - "${OMB_BIND_ADDRESS:-127.0.0.1}:${OMB_DIRECTORY_PORT:-8787}:8799"
     environment:
       OMB_PUBLIC_URL: ${OMB_PUBLIC_URL:?Set the directory URL}
-      OMB_SIGNIN_SMTP_URL: ${OMB_SIGNIN_SMTP_URL:?Configure SMTP}
-      OMB_SIGNIN_SMTP_FROM: ${OMB_SIGNIN_SMTP_FROM:?Set the sender address}
+      OMB_SIGNIN_SMTP_URL: ${OMB_SIGNIN_SMTP_URL:-}
+      OMB_SIGNIN_SMTP_FROM: ${OMB_SIGNIN_SMTP_FROM:-}
       OMB_EMBEDDING_DIR: /model
     volumes:
       - data:/data

@@ -281,6 +281,7 @@ import { createPeerExchange } from "./peer-exchange.ts";
 import { directoryQuery } from "../shared/company-directory.ts";
 import { createPeerAssistant } from "./peer-assistant.ts";
 import { personalRoutes } from "./personal-plans.ts";
+import { workspaceLogin } from "./workspace-login.ts";
 import { workspaceAccount } from "./workspace-account.ts";
 import { loadWorkspaceLink } from "./workspace-link.ts";
 import { createTeamFilesRoutes } from "./routes/team-files.ts"; import { engineHomes } from "./engine-homes/engine-homes.ts"; import { audienceMember, baseBotId, layerId, memberAudience } from "./audience.ts"; import { createPersonRooms, createRoomReads, type OwnGroupFrames } from "./host/room-reads.ts"; import { createPersonBotOrder } from "./host/person-bot-order.ts"; import { createMeRoutes } from "./routes/me.ts"; import { cleanDisplayName, createOwnerDevices, createPersonNames, seedFromPairing, selfHostedMember } from "./host/person-names.ts"; import { createTeamPhoneRoutes } from "./routes/team-phone.ts"; import { settleCloudHome } from "./cloud-home-settle.ts"; import { CLOUD_NOBODY_KEY, CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts"; import { createTelegramHost } from "./host/telegram-host.ts"; import { createTeamSlackHost, type TeamSlackHostDeps } from "./host/team-slack-host.ts"; import { createTeamSlackMessages } from "./team-slack.ts"; import { createTeamSlackRoutes } from "./routes/team-slack.ts";
@@ -774,6 +775,7 @@ const HOSTED_FULL_ACCESS_REFUSAL = "On a shared company workspace Full access co
 if (HOSTED_WORKSPACE) setDefaultApprovalMode("ask");
 // On a shared workspace loopback is a service, not the owner: every bot's shell is a loopback caller too.
 const LOOPBACK = resolveLoopbackTrust({ desktopManaged: DESKTOP_MANAGED, hostedWorkspace: HOSTED_WORKSPACE, cloudHome: Boolean(CLOUD_HOME), fromSource: import.meta.url.endsWith(".ts") });
+if (process.env.OMB_WORKSPACE_LOGIN) LOOPBACK.localBrowsers = false;
 // The Slack worker's opt-in relay token (its five mutation routes, service trust only): read once, then kept from engines' environment.
 const slackRelayToken = process.env.OMB_SLACK_RELAY_TOKEN?.trim() || undefined; delete process.env.OMB_SLACK_RELAY_TOKEN;
 // The CLI's per-launch secret comes on stdin, never an env var: every engine this server starts inherits its environment.
@@ -9384,6 +9386,9 @@ const capabilityHost = {
   },
 };
 const hostsDirectory = !DESKTOP_MANAGED && (cfg.signIn?.members?.length || existsSync(join(DATA_DIR, "company-services.json")) || existsSync(join(DATA_DIR, "workspace.json")));
+const managedLogin = process.env.OMB_WORKSPACE_LOGIN
+  ? workspaceLogin(process.env.OMB_WORKSPACE_LOGIN, PORT, sessions, SESSION_COOKIE) : undefined;
+let personalAccount: ReturnType<typeof workspaceAccount> | undefined;
 let peerAssistant: ReturnType<typeof createPeerAssistant> | undefined;
 if (peerExchange) {
   const agents = workspaceAgents({
@@ -9417,17 +9422,21 @@ if (peerExchange) {
   ROUTES.push(peerExchange.route, ctx => personal(ctx),
     async ctx => workspaceLink ? agents.route(ctx) : PASS,
     async ctx => peerAssistant ? peerAssistant.route(ctx) : PASS);
-  if (!hostsDirectory && !workspaceTeam()) ROUTES.push(workspaceAccount(DATA_DIR, () => remoteDirectory, link => {
-    remoteDirectory?.close();
-    connect(link);
-    broadcast({ kind: "config", ...configStatus() });
-    notify();
-  }));
+  if (!hostsDirectory && !workspaceTeam()) {
+    personalAccount = workspaceAccount(DATA_DIR, () => remoteDirectory, link => {
+      remoteDirectory?.close();
+      connect(link);
+      broadcast({ kind: "config", ...configStatus() });
+      notify();
+    }, managedLogin);
+    ROUTES.push(personalAccount.route);
+  }
   setInterval(() => { if (!companyShutdown) refresh(); }, 15_000).unref();
   setInterval(() => { if (!companyShutdown) poll(); }, 3000).unref();
 }
 ROUTES.push(createTeamFilesRoutes({ files: teamFilesHost.files, actor: (auth) => auth.kind === "session" && auth.session.email ? { person: personKey(auth.session), admin: auth.scopes.includes("admin") } : null, personName: (person) => teamHost.personName(person), botName: (botId) => store.bot(botId)?.name })); ROUTES.push(createWebhookRoutes({ webhooks, ingress: webhookIngressStatus, visible: (auth) => visibleTo(viewerFor(auth)) }), botApi.routes, createRemoteTeammateRoutes({ teammates: remoteTeammates }));
 
+if (managedLogin && !personalAccount) throw Error("Workspace login requires a personal workspace.");
 const RUNTIME_KEEP_MS = 30 * 24 * 60 * 60_000;
 let runtimePrunedAt = 0;
 handoffTicks.start({ pace: () => enginesRead || parkedNodesToReconcile.size > 0 ? "busy" : coordinator.pace(), tick: () => {
@@ -12660,6 +12669,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         ...phoneRelay?.pairedOver(req),
       } satisfies PairResponse);
     }
+    if (managedLogin && method === "POST" && path === "/api/workspace/login") {
+      return managedLogin.login(req, res, !!remoteDirectory, personalAccount!.joinDirectory);
+    }
     const gate = resolveRequestAuth(req, {
       sessions,
       cookieName: SESSION_COOKIE,
@@ -12688,6 +12700,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     // Public: the sign-in page needs the deployment's name and icon, and it holds nothing secret.
     if (method === "GET" && path === "/api/brand" && !gate.auth) {
       return json(res, 200, loadBrand());
+    }
+    if (managedLogin && !path.startsWith("/api/internal/") &&
+      (gate.auth?.kind !== "session" || gate.auth.session.userId !== managedLogin.userId)) {
+      return json(res, 401, { error: "Sign in to your workspace.", code: "workspace_login" });
     }
     if (!gate.auth) return json(res, gate.status, { error: gate.error, ...userErrorFields(gate), ...(gate.code ? { code: gate.code } : {}) });
     if (cloudPower && gate.auth.kind === "session") cloudPower.request(path, req.headers, res); // someone using a Cloud home keeps it awake
@@ -12729,6 +12745,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           : {
               kind: "session",
               id: auth.session.id,
+              ...(managedLogin && { workspaceUsername: managedLogin.profile.username }),
               label: auth.session.label,
               scopes: auth.scopes,
               expiresAt: auth.session.expiresAt,

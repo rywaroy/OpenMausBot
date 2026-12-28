@@ -4,7 +4,7 @@ import { api, ApiError } from "@/state/api";
 import { SettingsGroup } from "./SettingsPrimitives";
 
 const path = "/api/workspace/account";
-type Account = { origin?: string; email?: string; online: boolean; connected: boolean; revoked?: boolean };
+type Account = { managed?: string; origin?: string; email?: string; online: boolean; connected: boolean; revoked?: boolean };
 const field = "w-full min-w-0 rounded-lg border border-hairline bg-panel px-3 py-2 text-sm text-ink";
 const errors = ["invalid", "member", "bound", "code", "wait", "busy"] as const;
 
@@ -60,7 +60,13 @@ export function WorkspaceAccountSettings() {
   if (!account && !error) return null;
   return <SettingsGroup label={t("enterprise.title")} block="enterprise">
     <div className="space-y-3 rounded-xl border border-hairline bg-card p-4 text-sm text-ink">
-      {account?.connected ? <>
+      {account?.managed ? <>
+        <p className="font-medium">{account.managed}</p>
+        <p className="break-words text-ink-secondary">{account.email} · {t(account.online ? "enterprise.online" : "enterprise.reconnecting")}</p>
+        <button type="button" className="ui-button" onClick={() => void api("/api/auth/logout", { method: "POST" }).finally(() => location.replace("/"))}>
+          {t("enterprise.switch")}
+        </button>
+      </> : account?.connected ? <>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0 break-words">
             <p className="font-medium">{account.email ?? t("enterprise.linked")}</p>
