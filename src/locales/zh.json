@@ -1,4 +1,13 @@
 {
+  "enterprise.localWorkspace": "本机工作区",
+  "enterprise.localHelp": "个人 Agent 和对话保存在本机。登录企业账号后可发现公开能力、管理获授权的远程工作区。",
+  "enterprise.remoteWorkspace": "远程 · {name}",
+  "enterprise.backLocal": "返回本机",
+  "enterprise.remoteList": "远程工作区",
+  "enterprise.remoteHelp": "在远程工作区创建的 Agent、MCP 和 Skill 保存在服务器上，返回本机后仍会运行。",
+  "enterprise.manage": "进入管理",
+  "enterprise.sharedMode": "共用电脑模式",
+  "enterprise.closeWorkspace": "关闭工作区面板",
   "enterprise.welcome": "登录 {app}",
   "enterprise.enterWorkspace": "使用企业账号进入你的工作区。",
   "enterprise.username": "账号",

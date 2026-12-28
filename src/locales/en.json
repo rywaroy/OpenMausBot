@@ -1,4 +1,13 @@
 {
+  "enterprise.localWorkspace": "Local workspace",
+  "enterprise.localHelp": "Your agents and conversations stay on this computer. Sign in to discover published capabilities and manage your remote workspaces.",
+  "enterprise.remoteWorkspace": "Remote · {name}",
+  "enterprise.backLocal": "Back to local",
+  "enterprise.remoteList": "Remote workspaces",
+  "enterprise.remoteHelp": "Agents, MCP servers and skills in this workspace run on the server even after you return to your computer.",
+  "enterprise.manage": "Manage",
+  "enterprise.sharedMode": "Shared computer",
+  "enterprise.closeWorkspace": "Close workspace panel",
   "enterprise.welcome": "Sign in to {app}",
   "enterprise.enterWorkspace": "Use your company account to open your workspace.",
   "enterprise.username": "Username",

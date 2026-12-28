@@ -71,6 +71,10 @@ async function chooseRoot(): Promise<React.ReactNode> {
   }
   const session = await readSessionState();
   if (session.kind === "unauthenticated") {
+    if (session.workspaceOffline) return <main className="grid h-dvh place-content-center gap-4 bg-app p-5 text-ink">
+      <p>{t("enterprise.loginFailed")}</p>
+      <button type="button" className="ui-button ui-button-primary" onClick={() => location.replace("/")}>{t("enterprise.backLocal")}</button>
+    </main>;
     if (session.workspaceLogin) {
       watchWorkspace();
       const { WorkspaceLogin } = await import("./components/WorkspaceLogin");
@@ -92,7 +96,7 @@ async function chooseRoot(): Promise<React.ReactNode> {
     return framed(home ? <SignedOutAtHome bridge={home} fallback={pair} /> : pair);
   }
   forgetEndedSession();
-  if (session.kind === "session" && session.workspaceUsername) watchWorkspace(session.workspaceId);
+  if ((session.kind === "session" && session.workspaceUsername) || (session.kind === "loopback" && session.workspaceId)) watchWorkspace(session.workspaceId);
   if (session.kind === "session") rememberTeamSignIn(session.teamSignIn);
   if (session.kind === "loopback" && session.trust === "service") {
     signInGateShown("service_trust");

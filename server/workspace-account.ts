@@ -1,4 +1,6 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { passwordRequest } from "./directory-password.ts";
+import { mkdirSync, copyFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { writeFileAtomic } from "./atomic.ts";
@@ -7,7 +9,26 @@ import type { workspaceLogin } from "./workspace-login.ts";
 import { PASS, type RouteHandler } from "./routes/pass.ts";
 
 const account = z.object({ origin: companyOrigin, email: z.string().trim().email().toLowerCase() });
+export function collaborationDir(dir: string, link?: { origin: string; email?: string }) {
+  if (!process.env.OMB_LOCAL_DESKTOP || !link?.email) return dir;
+  const path = join(dir, "collaboration", createHash("sha256").update(link.origin + "/" + link.email).digest("hex"));
+  if (!existsSync(path)) {
+    mkdirSync(path, { recursive: true });
+    const binding = join(dir, "company-account.json");
+    if (existsSync(binding)) {
+      const previous = account.parse(JSON.parse(readFileSync(binding, "utf8")));
+      if (previous.origin === link.origin && previous.email === link.email) {
+        for (const name of ["published-agents.json", "personal-capabilities.json", "peer-threads.json"]) {
+          if (existsSync(join(dir, name))) copyFileSync(join(dir, name), join(path, name));
+        }
+      }
+    }
+  }
+  return path;
+}
+
 const action = z.discriminatedUnion("action", [
+  passwordRequest.extend({ action: z.literal("password") }),
   account.extend({ action: z.literal("start") }),
   account.extend({ action: z.literal("verify"), code: z.string().regex(/^\d{8}$/) }),
   z.object({ action: z.literal("logout") }),
@@ -23,6 +44,7 @@ export function workspaceAccount(dir: string, current: () => WorkspaceLink | und
     rmSync(file, { force: true });
     change();
   }
+  if (bound) collaborationDir(dir, bound);
   const initial = current();
   if (bound && initial) initial.expired = disconnect;
   if (managed && ((initial && !bound) || (bound && (bound.origin !== managed.origin || bound.email !== managed.profile.email)))) {
@@ -34,7 +56,10 @@ export function workspaceAccount(dir: string, current: () => WorkspaceLink | und
     try {
       if ((await next.members()).self !== email) throw Error("Invalid workspace member");
       await next.sync();
-      if (!managed) save(binding, { origin, email });
+      if (!managed) {
+        collaborationDir(dir, { origin, email });
+        save(binding, { origin, email });
+      }
       bound = { origin, email };
       save(file, config);
       next.expired = disconnect;
@@ -45,7 +70,11 @@ export function workspaceAccount(dir: string, current: () => WorkspaceLink | und
   }
   const status = () => {
     const link = current();
-    return { managed: managed?.profile.username, mode: process.env.OMB_WORKSPACE_CLIENT, origin: link?.origin ?? bound?.origin, email: bound?.email, connected: !!link, online: link?.online ?? false };
+    return {
+      ...(process.env.OMB_LOCAL_DESKTOP && { local: true, directory: process.env.OMB_DIRECTORY_ORIGIN }),
+      managed: managed?.profile.username, mode: process.env.OMB_WORKSPACE_CLIENT,
+      origin: link?.origin ?? bound?.origin, email: bound?.email, connected: !!link, online: link?.online ?? false,
+    };
   };
   const route: RouteHandler = async ({ req, res, path, method, auth, readBody, json }) => {
     if (path !== "/api/workspace/account") return PASS;
@@ -69,6 +98,19 @@ export function workspaceAccount(dir: string, current: () => WorkspaceLink | und
         const revoked = await link.logout();
         if (current()) disconnect();
         return json(res, 200, { ...status(), revoked });
+      }
+      if (input.action === "password") {
+        if (!process.env.OMB_LOCAL_DESKTOP || link) return json(res, 409, { error: "bound" });
+        const origin = companyOrigin.parse(process.env.OMB_DIRECTORY_ORIGIN);
+        const response = await fetch(origin + "/api/auth/password", {
+          method: "POST", redirect: "error", signal: AbortSignal.timeout(30000),
+          headers: { origin, "content-type": "application/json" },
+          body: JSON.stringify({ username: input.username, password: input.password, join: true }),
+        });
+        if (!response.ok) return json(res, response.status, { error: response.status === 401 ? "wrongPassword" : response.status === 429 ? "wait" : "server" });
+        const { email } = account.pick({ email: true }).parse(await response.json());
+        await joinDirectory(response.headers.getSetCookie()[0]!.split(";")[0]!, origin, email);
+        return json(res, 200, status());
       }
       const { email, origin } = input;
       if (link || (bound && (origin !== bound.origin || email !== bound.email))) return json(res, 409, { error: "bound" });

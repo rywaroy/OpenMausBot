@@ -1,18 +1,19 @@
 import { useWorkspaceExit } from "./use-workspace-exit";
-import { workspaceModeLabel } from "@/lib/session";
+import { reloadWorkspace, workspaceModeLabel } from "@/lib/session";
 import { useEffect, useState } from "react";
 import { t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { SettingsGroup } from "./SettingsPrimitives";
 
 const path = "/api/workspace/account";
-type Account = { managed?: string; mode?: string; origin?: string; email?: string; online: boolean; connected: boolean; revoked?: boolean };
+type Account = { local?: boolean; directory?: string; managed?: string; mode?: string; origin?: string; email?: string; online: boolean; connected: boolean; revoked?: boolean };
 const field = "w-full min-w-0 rounded-lg border border-hairline bg-panel px-3 py-2 text-sm text-ink";
-const errors = ["invalid", "member", "bound", "code", "wait", "busy"] as const;
+const errors = ["wrongPassword", "invalid", "member", "bound", "code", "wait", "busy"] as const;
 
 export function WorkspaceAccountSettings() {
   const workspaceExit = useWorkspaceExit();
   const [account, setAccount] = useState<Account>();
+  const [places, setPlaces] = useState<{ name: string; email: string; url: string }[]>([]);
   const [origin, setOrigin] = useState("");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -39,11 +40,33 @@ export function WorkspaceAccountSettings() {
     return () => { controller.abort(); clearInterval(timer); };
   }, [account?.connected, busy]);
 
-  async function submit(action: "start" | "verify" | "logout") {
+  useEffect(() => {
+    if (!account?.local || !account.connected || !account.online) return;
+    const controller = new AbortController();
+    void api<{ entries: typeof places }>("/api/workspace/places", { signal: controller.signal })
+      .then(result => setPlaces(result.entries)).catch(() => {
+        if (!controller.signal.aborted) setError(t("enterprise.server"));
+      });
+    return () => controller.abort();
+  }, [account?.local, account?.connected, account?.online, account?.email]);
+
+  async function enter(target: string) {
+    setBusy(true);
+    try {
+      await api("/api/workspace/places", { method: "POST", body: JSON.stringify({ target }) });
+      reloadWorkspace();
+    } catch {
+      setError(t("enterprise.loginFailed"));
+      setBusy(false);
+    }
+  }
+
+  async function submit(action: "start" | "verify" | "logout" | "password", credentials?: FormData) {
     setError("");
     setBusy(true);
     try {
-      const data = await api<Account>(path, { method: "POST", body: JSON.stringify({ action, origin: origin.trim(), email: email.trim(), code }) });
+      const data = await api<Account>(path, { method: "POST", body: JSON.stringify({ action, username: credentials?.get("username"), password: credentials?.get("password"), origin: origin.trim(), email: email.trim(), code }) });
+      if (account?.local && action !== "start") return reloadWorkspace();
       setCode("");
       setSent(action === "start");
       if (action !== "start") {
@@ -78,8 +101,31 @@ export function WorkspaceAccountSettings() {
           </div>
           <span role="status">{t(account.online ? "enterprise.online" : "enterprise.reconnecting")}</span>
         </div>
+        {account.local && places.length > 0 && <div className="space-y-2 border-t border-hairline pt-3">
+          <p className="font-medium">{t("enterprise.remoteList")}</p>
+          <p className="text-xs text-ink-secondary">{t("enterprise.remoteHelp")}</p>
+          {places.map(place => <button type="button" key={place.email} disabled={busy || !account.online} onClick={() => void enter(place.email)}
+            className="flex w-full items-center justify-between gap-2 rounded-lg bg-panel p-3 text-left hover:bg-control">
+            <span className="min-w-0 break-words"><strong>{place.name}</strong><span className="block text-xs text-ink-secondary">{place.email} · {new URL(place.url).host}</span></span>
+            <span className="shrink-0 text-sm font-medium">{t("enterprise.manage")}</span>
+          </button>)}
+        </div>}
         <button type="button" className="ui-button" disabled={busy} onClick={() => void submit("logout")}>{t("enterprise.logout")}</button>
-      </> : account && <form onSubmit={event => { event.preventDefault(); void submit(sent ? "verify" : "start"); }}>
+      </> : account?.local && account.directory ? <form onSubmit={event => {
+        event.preventDefault();
+        void submit("password", new FormData(event.currentTarget));
+      }}>
+        <fieldset disabled={busy} className="min-w-0 space-y-3">
+          <p className="break-words text-ink-secondary">{account.directory}</p>
+          <label className="block space-y-1"><span>{t("enterprise.username")}</span>
+            <input className={field} name="username" required autoCapitalize="none" autoComplete="username" />
+          </label>
+          <label className="block space-y-1"><span>{t("enterprise.password")}</span>
+            <input className={field} name="password" type="password" required autoComplete="current-password" />
+          </label>
+          <button type="submit" className="ui-button ui-button-primary">{t(busy ? "enterprise.working" : "enterprise.join")}</button>
+        </fieldset>
+      </form> : account && <form onSubmit={event => { event.preventDefault(); void submit(sent ? "verify" : "start"); }}>
         <fieldset className="min-w-0 space-y-3" disabled={busy}>
           <p className="text-ink-secondary">{t("enterprise.help")}</p>
           <label className="block space-y-1"><span>{t("enterprise.address")}</span>

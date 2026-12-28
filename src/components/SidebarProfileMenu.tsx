@@ -815,7 +815,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
       />
       {help.dialog}
       {workspaceExit.dialog}
-      {signingOut && <SignOutConfirm desktopWorkspace={session?.kind === "session" && session.workspaceMode === "desktop"} browser={signingOut === "browser"} here={signingOut === "browser" ? place.name : t("rail.thisComputer")}
+      {signingOut && <SignOutConfirm desktopWorkspace={session?.kind === "session" && session.workspaceMode === "shared"} browser={signingOut === "browser"} here={signingOut === "browser" ? place.name : t("rail.thisComputer")}
         cloud={signingOut === "desktop" && summary.plan ? t("cloudSetup.myCloud") : null} onClose={() => setSigningOut(null)}
         onConfirm={() => signingOut === "browser"
           ? workspace ? workspaceExit.leave() : api("/api/auth/logout", { method: "POST" }).finally(() => location.reload())

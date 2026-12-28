@@ -71,7 +71,7 @@ export function AccountPage() {
           )}
         </SettingsRows>
         {workspaceExit.dialog}
-        {signingOut && <SignOutConfirm browser here={place.name} desktopWorkspace={session?.kind === "session" && session.workspaceMode === "desktop"}
+        {signingOut && <SignOutConfirm browser here={place.name} desktopWorkspace={session?.kind === "session" && session.workspaceMode === "shared"}
           onConfirm={session?.kind === "session" && session.workspaceUsername ? workspaceExit.leave
             : () => api("/api/auth/logout", { method: "POST" }).finally(() => location.reload())} onClose={() => setSigningOut(false)} />}
       </SettingsGroup>

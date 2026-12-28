@@ -7,6 +7,7 @@ import { t } from "@/lib/i18n";
 const inputClass = "block w-full rounded-xl border border-hairline bg-panel px-3 py-2.5 text-base text-ink focus-visible:outline-2 focus-visible:outline-offset-2";
 
 export function WorkspaceLogin({ mode }: { mode?: string }) {
+  const [choices, setChoices] = useState<{ email: string; name: string }[]>([]);
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -21,9 +22,15 @@ export function WorkspaceLogin({ mode }: { mode?: string }) {
         try {
           const response = await fetch("/api/workspace/login", {
             method: "POST", headers: { "content-type": "application/json" },
-            body: JSON.stringify({ username: data.get("username"), password: data.get("password") }),
+            body: JSON.stringify({ username: data.get("username"), password: data.get("password"), target: data.get("target") ?? undefined }),
           });
           if (response.ok) {
+            const result = await response.json();
+            if (result.choices) {
+              setChoices(result.choices);
+              setBusy(false);
+              return;
+            }
             reloadWorkspace();
             return;
           }
@@ -54,6 +61,11 @@ export function WorkspaceLogin({ mode }: { mode?: string }) {
           </button>
         </div>
       </div>
+      {choices.length > 0 && <label className="block space-y-2 text-sm font-medium">{t("enterprise.remoteList")}
+        <select name="target" required className={inputClass}>
+          {choices.map(place => <option key={place.email} value={place.email}>{place.name} · {place.email}</option>)}
+        </select>
+      </label>}
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       <button type="submit" disabled={busy} className="ui-button ui-button-primary w-full justify-center gap-2">
         {t(busy ? "enterprise.working" : "enterprise.login")}<ArrowRight size={16} />

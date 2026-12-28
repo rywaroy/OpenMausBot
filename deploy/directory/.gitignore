@@ -1,3 +1,6 @@
 .env
 members.json
 model/
+services.json
+workspaces/
+service-config/

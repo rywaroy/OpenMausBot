@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -12,16 +13,20 @@ import { hostTimeout } from "./testing/host-timeout.ts";
 it("provisions a verified member once and switches back to an existing workspace on the same client", async ({ onTestFinished }) => {
   const root = mkdtempSync(join(tmpdir(), "omb-account-"));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
-  const base = await freePortBlock([0, 1]);
+  const base = await freePortBlock([0, 1, 2]);
   const directory = "http://127.0.0.1:" + base;
   const origin = "http://127.0.0.1:" + (base + 1);
   const workspaces = join(root, "workspaces");
   const legacy = join(workspaces, "legacy");
   mkdirSync(legacy, { recursive: true });
   writeFileSync(join(legacy, "company-account.json"), JSON.stringify({ origin: directory, email: "a@example.test" }));
+  const serviceUrl = "http://127.0.0.1:" + (base + 2);
+  const key = "fixture-management-service-credential";
   const members = [];
   for (const [name, email] of [["ada", "a@example.test"], ["lin", "l@example.test"]]) {
-    members.push({ name, email, login: await makePassword(name, "only-for-" + name) });
+    const management = name === "ada" ? { url: serviceUrl, admins: ["l@example.test"],
+      keyHash: createHash("sha256").update(key).digest("hex") } : undefined;
+    members.push({ name, email, management, login: await makePassword(name, "only-for-" + name) });
   }
   writeFileSync(join(root, "company-people.json"), JSON.stringify(members));
   async function launch(port: number, mode?: string) {
@@ -29,8 +34,13 @@ it("provisions a verified member once and switches back to an existing workspace
     mkdirSync(join(dir, "tmp"), { recursive: true });
     const env = verificationServerEnvironment(process.env, dir, port);
     if (port === base) env.OMB_PUBLIC_URL = directory;
-    else Object.assign(env, { OMB_DIRECTORY_ORIGIN: directory, OMB_WORKSPACES_DIR: workspaces });
+    else Object.assign(env, { OMB_WORKSPACE_MODE: "shared", OMB_DIRECTORY_ORIGIN: directory, OMB_WORKSPACES_DIR: workspaces });
     if (mode) Object.assign(env, { OMB_WORKSPACE_MODE: mode, OMB_SERVICE_ACCOUNTS: "a@example.test" });
+    if (port === base + 2) {
+      const secrets = join(root, "services.json");
+      writeFileSync(secrets, JSON.stringify({ "a@example.test": key }));
+      Object.assign(env, { OMB_SERVICE_KEYS: secrets, OMB_WORKSPACES_DIR: join(root, "services") });
+    }
     const service = spawn(process.execPath, [port === base ? "server/directory-server.ts" : "server/workspace-client.ts"],
       { env, stdio: ["ignore", "pipe", "inherit"] });
     async function stop() {
@@ -38,7 +48,7 @@ it("provisions a verified member once and switches back to an existing workspace
     }
     onTestFinished(stop);
     await new Promise<void>(ready => service.stdout.on("data", data => {
-      if (data.toString().includes(port === base ? directory : origin)) ready();
+      if (data.toString().includes("http://127.0.0.1:" + port)) ready();
     }));
     return stop;
   }
@@ -65,7 +75,7 @@ it("provisions a verified member once and switches back to an existing workspace
     const { bots } = await response.json() as { bots: { id: string }[] };
     return bots[0].id;
   }
-  expect(await (await call("workspace/mode")).json()).toEqual({ mode: "desktop" });
+  expect(await (await call("workspace/mode")).json()).toEqual({ mode: "shared" });
   expect((await call("auth/session")).status).toBe(401);
   expect((await call("workspace/login", "", { username: "lin", password: "bad" })).status).toBe(401);
   expect(folders()).toEqual(["legacy"]);
@@ -101,8 +111,27 @@ it("provisions a verified member once and switches back to an existing workspace
   expect(await bot(await login("ada"))).toBe(original);
   await stopService();
 
-  await launch(base + 1, "lab");
+  const stopLab = await launch(base + 1, "lab");
   await vi.waitFor(() => expect(running()).toHaveLength(2), { timeout: 15000 });
   await logout(await login("lin"));
   expect(running()).toHaveLength(2);
-}, hostTimeout(60000));
+  await stopLab();
+
+  await launch(base + 2, "service");
+  await launch(base + 1, "desktop");
+  const local = await bot("");
+  const connect = (username: string) => call("workspace/account", "", { action: "password", username, password: "only-for-" + username });
+  const select = (cookie = "", target: string | null = "a@example.test") => call("workspace/places", cookie, { target });
+  expect((await connect("ada")).ok).toBe(true);
+  expect((await select()).status).toBe(403);
+  expect((await call("workspace/account", "", { action: "logout" })).ok).toBe(true);
+  expect((await connect("lin")).ok).toBe(true);
+  expect(await bot("")).toBe(local);
+  const grant = await select();
+  expect(grant.status).toBe(200);
+  const selected = grant.headers.getSetCookie()[0]!.split(";")[0]!;
+  expect(await bot(selected)).not.toBe(local);
+  expect(await (await call("workspace/account", selected)).json()).toMatchObject({ managed: "a@example.test", connected: true });
+  expect((await select(selected, null)).ok).toBe(true);
+  expect(await bot("")).toBe(local);
+}, hostTimeout(90000));

@@ -45,6 +45,7 @@ const MINIFY_OPTIONS = {
 // dynamic imports (vega/vega-lite, imapflow/nodemailer, undici) until needed.
 const ENTRY_POINTS = [
   "index.ts",
+  "workspace-client.ts",
   "message-search.worker.ts",
   "directory-embedding.worker.ts",
   "text-changes.worker.ts",

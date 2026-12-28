@@ -42,61 +42,84 @@ docker compose logs --tail=30 directory
 
 健康检查应返回 `{"service":"openmausbot-directory"}`。变更名单后执行 `docker compose up -d --force-recreate --wait` 重新加载成员并复核已有会话。日常升级用 `docker compose up -d --build --wait`。备份时保存成员名单、受保护的环境配置与 Compose 的 data 卷，保留该卷可在重启后继续使用已签发的会话。
 
-## 个人电脑使用账号密码
+## 个人电脑优先使用本机工作区
 
-每台电脑只需启动一个客户端。管理员先在企业目录中创建成员并设置密码。个人电脑在仓库根目录安装依赖并构建前端，然后启动客户端。
+在仓库根目录用 Node.js 24 安装依赖、构建前端并启动。每台电脑只需一个客户端。
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm exec vite build
 export OMB_DIRECTORY_ORIGIN=https://agents.example.com
-export OMB_WORKSPACES_DIR="$HOME/.openmausbot-workspaces"
+export OMB_LOCAL_WORKSPACE="$HOME/.openmausbot-workspaces/local"
 export OMB_PORT=28610
-export OMB_WORKSPACE_MODE=desktop
 node server/workspace-client.ts
 ```
 
-浏览器打开 [本机客户端](http://127.0.0.1:28610/)。同机测试时，把 `OMB_DIRECTORY_ORIGIN` 换成 Docker 目录的实际地址。前端默认读取仓库的 `dist`，也可用 `OMB_STATIC_DIR` 指定构建目录。
+打开[本机客户端](http://127.0.0.1:28610/)。同机测试可将 `OMB_DIRECTORY_ORIGIN` 改为实际目录地址，例如 `http://127.0.0.1:8787`。前端默认读取仓库的 `dist`，也可通过 `OMB_STATIC_DIR` 指定构建目录。
 
-1. 输入企业账号和密码。目录验证成功后，客户端按企业地址和成员邮箱确认本机工作区。首次登录自动创建独立目录、个人 Agent 和企业连接。再次登录恢复原工作区。改登录名并保留成员邮箱时仍使用原工作区。
-2. 新建工作区沿用应用的模型设置流程。部署方可通过 `OMB_WORKSPACE_CONFIG` 指定为新成员单独准备的模型配置 JSON 文件，仅在首次创建时复制。请只放允许所有新成员使用的配置，已有工作区沿用各自的配置。
-3. 点击左下角当前用户 → **切换账号**。同一浏览器的其他标签页随之更新，地址始终保持不变。工作区、对话和工具配置保存在本机，换电脑登录会建立独立工作区。
+1. 默认 `desktop` 模式直接打开本机工作区。未登录即可使用本机 Agent、群组和对话。模型本身所需的网络与凭据由各模型决定。
+2. 在左侧 **本机工作区** 输入企业账号和密码，登录后打开 **探索与发现** 查看公开能力。配置过目录的客户端会恢复已有企业连接。未指定目录地址时可先使用本机，或从企业协作设置走邮箱验证。
+3. 有管理权的账号在 **本机工作区 → 远程工作区** 下选择目标，点击 **进入管理**。同一浏览器的标签页一起切换，地址保持不变。确认侧栏显示 **远程 · 工作区名称** 后再修改配置。
+4. 通过 **新建或分享** 创建 Agent，选择服务器可用的模型。在服务器的 MCP 设置中添加并启用服务，为 Agent 选用该服务。在 Agent 的技能设置中添加并启用 Skill。打开 **能力与共享 → 公开发布**，扫描并选择要公开的工具、技能及能力说明后保存。命令、路径、凭据及网络地址均从服务器容器解析。
+5. 点击 **返回本机** 即可让个人 Agent 查询刚发布的内容。关闭管理页面后，服务器继续运行。本机的 Agent、群组、收藏缓存和对话保存在本机。企业索引、收藏和对外分享设置按目录及成员身份区分，换账号后本机对话和 Agent 仍然可见。
+6. **退出企业账号** 断开目录，保留本机工作区。企业登录用于协作与发现。多人共用一台电脑且希望各自保有私密记录时，请用下文的 `shared` 模式或独立系统账号。
 
-### 三种运行模式
+## Docker 托管团队工作区
 
-选择模式后再启动客户端。企业目录服务继续由 Docker 运行。客户端的登录页和企业协作设置显示当前模式，也可通过 `curl -fsS http://127.0.0.1:28610/api/workspace/mode` 查看。
+同一主机可以运行多个常驻工作区，所有工作区共用一个管理入口。每个工作区有独立数据目录、身份和执行进程。管理者能配置命令型 MCP，拥有服务器工作区管理权限。请只将彼此信任的工作区放在同一个容器里，独立信任范围请分别部署。成员的公开调用权与管理权分别配置。
 
-| `OMB_WORKSPACE_MODE` | 适用场景 | 启动和登录 | 切换或退出账号 |
-|---|---|---|---|
-| `desktop`（默认） | 员工电脑 | 冷启动仅运行入口进程，打开有效会话或登录时启动一个工作区 | 等待原工作区停止，释放模型和工具进程，回到登录页 |
-| `service` | 常开机器 | 恢复名单中已绑定并连接过的工作区。仅名单成员可登录 | 已上线的工作区继续提供能力 |
-| `lab` | 同机联调 | 恢复当前企业在本机已连接的工作区，登录新成员后也保持在线 | 其他账号可以继续使用先前账号发布的能力 |
+### 准备服务身份和模型
 
-在上文配置好目录地址、工作区父目录和浏览器端口后，三个启动示例如下。每次选一条。切换模式前，先让任务结束，用 Ctrl+C 停止旧客户端，等它退出后再启动。不同客户端应使用各自独立的数据根目录。
+先按上文建立成员和管理员账号。下例使用 `support@example.com` 作为常驻工作区，`ada@example.com` 作为管理员。请换成实际名单中的邮箱。在仓库根目录执行以下命令。
 
 ```sh
-OMB_WORKSPACE_MODE=desktop node server/workspace-client.ts
-
-OMB_WORKSPACE_MODE=service \
-  OMB_SERVICE_ACCOUNTS='support@example.com,finance@example.com' \
-  node server/workspace-client.ts
-
-OMB_WORKSPACE_MODE=lab node server/workspace-client.ts
+pnpm install --frozen-lockfile
+pnpm exec vite build
+node scripts/bundle-server.mjs
+cd deploy/directory
+umask 077
+mkdir -p workspaces service-config
+node ../../scripts/directory-workspace.ts members.json services.json \
+  support@example.com https://manage.example.com ada@example.com
 ```
 
-常驻名单使用企业目录中的成员邮箱，逗号分隔。首次部署时，在这台机器上用名单中各账号逐个登录，完成模型与工具配置并发布能力。之后重启服务会自动恢复。已就绪的常驻工作区进程退出时，客户端会重新启动它。整台服务器重启后的自启由操作系统的服务管理器负责。客户端入口只监听本机，其他成员通过企业目录调用。名单用于指定这台机器托管哪些工作区，能力共享范围沿用原有的发布设置。
+脚本为目标创建服务密钥，写入 `services.json`，把密钥摘要、管理地址和管理员邮箱列表写入 `members.json`。末尾可传多个管理员邮箱。再次执行会替换该目标的管理员名单并保留密钥。为其他工作区重复执行即可。目录服务只挂载成员文件。管理服务只挂载服务密钥。两份文件及工作区目录都需要容器内 UID 1000 有相应的读取或写入权限。
 
-### 任务和资源的生命周期
+在 `service-config/client.json` 放入新工作区的模型模板。可从 `{}` 起步，再通过管理页配置模型。模板只在新建时复制。已部署工作区从各自的 `config.json` 读取。默认镜像基于 Node.js 24，命令型模型和工具需要另外提供 Linux 可执行程序。使用 DSH 时将 `OMB_WORKSPACE_RUNTIME` 指向已安装 Linux 版 DSH 的基础镜像，使用 `customAcp` 实例，CLI 指向容器内的启动程序，服务凭据放在服务器只读配置中。可在 `/config` 挂载启动脚本和配置文件，使用每个工作区独立的 `$HOME`。本机验收使用的镜像为 linux/amd64，ARM 主机运行该镜像需要在 Compose 覆盖文件为 workspaces 指定 `platform: linux/amd64`。
 
-- 个人模式下，切换或退出时若有对话、群组任务、自动化或正在执行的协作请求，界面会提示。点 **返回工作区** 可继续等待，完成后再切换。点 **停止任务并退出** 会中断执行，已完成的外部操作仍然生效。
-- 退出成功后，旧浏览器会话失效。客户端等待旧工作区进程真正退出后再返回登录页。新账号沿用同一个入口，内部工作区和 Webhook 的本机端口由系统分配。
-- 关闭浏览器标签页会保留客户端进程和会话。个人模式下想释放资源，请使用 **切换账号** 或 **退出登录**。要停止所有常驻工作区，停止客户端进程。
-- 客户端正常停止时会向目录报告离线，公开能力随连接断开转为离线。目录服务也需更新镜像。网络突然断开时，成员在线状态按最近一次心跳计算，约 30 秒过期。重新登录后恢复已发布的能力。
-- 多人联调优先使用 `lab`。如果只启动一个 `desktop` 客户端，切走丫丫后，她在这台电脑上的 Agent 会离线。要模拟实际部署，可用两个独立客户端分别运行个人工作区和常驻工作区。
+### 启动和管理
 
-### 从多端口版本升级
+将下列设置追加到同目录的 `.env`。管理地址需与上一步一致，目录地址继续用 `OMB_PUBLIC_URL`。管理地址和目录地址分别由 HTTPS 网关转发到对应端口，保留原始 Host，支持长连接、WebSocket 和流式响应。同机可用 `http://127.0.0.1:28630` 作为管理地址。
 
-先停止旧客户端并备份工作区。将 `OMB_WORKSPACES_DIR` 指向旧工作区的共同父目录，各子目录保留原有的 `company-account.json`、`company-link.json`、Agent 配置和数据库。用上面的命令启动一次即可。旧的 `OMB_WORKSPACE_LOGIN` 账号端口表已停用。已有绑定按企业地址和邮箱匹配，未绑定的旧目录保留原样，避免按目录名猜测归属。同一个企业地址下的同一邮箱应只对应一份本机工作区。
+```dotenv
+OMB_SERVICE_PUBLIC_URL=https://manage.example.com
+OMB_WORKSPACE_PORT=28630
+OMB_SERVICE_KEYS=./services.json
+OMB_SERVICE_CONFIG=./service-config
+OMB_SERVICE_DATA=./workspaces
+```
+
+```sh
+docker compose -f compose.yaml -f workspaces.yaml up -d --build --wait
+docker compose -f compose.yaml -f workspaces.yaml logs --tail=30 workspaces
+```
+
+服务启动时根据密钥文件恢复或创建工作区，主动连接目录。重启容器时沿用挂载目录。修改成员或管理员配置后，加上 `--force-recreate` 重新创建两个容器。已签发的管理会话可延续到退出或过期，紧急撤权还需撤销已有会话。
+
+- 日常管理推荐使用个人客户端。客户端向目录申请一次性凭据，30 秒内由目标工作区兑换。远程会话保存在本机客户端进程中，退出远程管理时请求注销。
+- 也可直接打开管理地址，输入管理员自己的账号密码，有多个工作区时选择目标。服务运行与浏览器登录互相独立。
+- 备份时保留目录数据卷、成员名单、服务密钥、配置及所有工作区。迁移已有工作区时先停旧进程，再把整个目录放入 `OMB_SERVICE_DATA`，根据 `company-account.json` 中的企业地址和邮箱匹配。把宿主机工具路径换成容器路径后，重新扫描、核对并发布受影响的能力。
+
+### 运行模式和旧版升级
+
+| `OMB_WORKSPACE_MODE` | 用途 | 行为 |
+|---|---|---|
+| `desktop`（默认） | 个人电脑 | 固定使用 `OMB_LOCAL_WORKSPACE`，默认是 `OMB_WORKSPACES_DIR/local`。退出企业账号后继续运行 |
+| `shared` | 共用电脑 | 延续旧个人模式，登录时按企业地址与邮箱选择独立工作区。切换时等待旧进程退出，有任务进行中会提示 |
+| `service` | 常驻服务器 | 自动托管密钥文件中的工作区。兼容旧的 `OMB_SERVICE_ACCOUNTS` 逗号分隔名单，单用名单时需首次登录建立连接 |
+| `lab` | 同机联调 | 并行恢复多个已绑定工作区，切走或退出浏览器后继续在线 |
+
+从旧版升级先关闭旧进程并备份。已有个人数据时，明确将 `OMB_LOCAL_WORKSPACE` 指向之前含有 `bots.json` 和 `messages.db` 的个人目录，例如 `$HOME/.openmausbot-experience/workspaces/owner`。首次使用时按原绑定复制发布设置、私有能力和协作线程到 `collaboration` 子目录。每个运行实例使用独立的数据目录，同一份工作区只启动一次。使用 `shared` 或 `lab` 时将 `OMB_WORKSPACES_DIR` 指向相应工作区的共同父目录。
 
 ## 个人电脑使用邮箱验证码
 
@@ -109,7 +132,7 @@ OMB_WORKSPACE_MODE=lab node server/workspace-client.ts
 
 ## 本机验收
 
-账号密码模式使用一个本机入口，切换成员并验证发布、发现、调用、资源释放和重启。此前的三客户端邮箱验证记录也已保留。详见[本机 DSH 验收记录](../../docs/directory-docker-acceptance-zh.md)。
+本轮覆盖本机使用、企业登录、远程管理、发布、发现、调用和重启。此前的三客户端邮箱验证记录也已保留。详见[本机 DSH 验收记录](../../docs/directory-docker-acceptance-zh.md)。
 
 在仓库根目录可重复执行登录回归测试，测试使用独立临时数据和本机 SMTP 收件服务。
 

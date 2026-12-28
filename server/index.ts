@@ -282,7 +282,7 @@ import { directoryQuery } from "../shared/company-directory.ts";
 import { createPeerAssistant } from "./peer-assistant.ts";
 import { personalRoutes } from "./personal-plans.ts";
 import { workspaceLogin } from "./workspace-login.ts";
-import { workspaceAccount } from "./workspace-account.ts";
+import { collaborationDir, workspaceAccount } from "./workspace-account.ts";
 import { loadWorkspaceLink } from "./workspace-link.ts";
 import { createTeamFilesRoutes } from "./routes/team-files.ts"; import { engineHomes } from "./engine-homes/engine-homes.ts"; import { audienceMember, baseBotId, layerId, memberAudience } from "./audience.ts"; import { createPersonRooms, createRoomReads, type OwnGroupFrames } from "./host/room-reads.ts"; import { createPersonBotOrder } from "./host/person-bot-order.ts"; import { createMeRoutes } from "./routes/me.ts"; import { cleanDisplayName, createOwnerDevices, createPersonNames, seedFromPairing, selfHostedMember } from "./host/person-names.ts"; import { createTeamPhoneRoutes } from "./routes/team-phone.ts"; import { settleCloudHome } from "./cloud-home-settle.ts"; import { CLOUD_NOBODY_KEY, CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts"; import { createTelegramHost } from "./host/telegram-host.ts"; import { createTeamSlackHost, type TeamSlackHostDeps } from "./host/team-slack-host.ts"; import { createTeamSlackMessages } from "./team-slack.ts"; import { createTeamSlackRoutes } from "./routes/team-slack.ts";
 import { createCloudMoveRoutes } from "./cloud-move-http.ts";
@@ -794,7 +794,7 @@ if (process.env.OMB_CLI_OWNER_STDIN === "1" && LOOPBACK.trust === "service" && p
 }
 delete process.env.OMB_CLI_OWNER_STDIN;
 // Empty is a deny-all bootstrap state; only Electron's private utility-process port replaces it.
-let desktopMutationToken: string | undefined = DESKTOP_MANAGED ? "" : undefined;
+let desktopMutationToken: string | undefined = DESKTOP_MANAGED ? "" : process.env.OMB_LOCAL_DESKTOP ? randomUUID() : undefined;
 let companionMutationToken: string | undefined = DESKTOP_MANAGED ? "" : undefined;
 const FALLBACK_PUBLIC_URL = process.env.OMB_PUBLIC_URL?.trim().replace(/\/+$/, "") || null; const tailnetShare = createTailnetShare({ port: PORT, primaryAddress: () => server.address(), handle: (req, res) => handleRequest(req, res), attach: (listener, handle) => upgrades.attach(listener, handle), log: (line) => console.log(line) }); const lanShare = createLanShare({ port: PORT, primaryAddress: () => server.address(), handle: (req, res) => handleRequest(req, res), attach: (listener, handle) => upgrades.attach(listener, handle), wanted: () => (managedPolicy.remoteAccessRefusal() ? [] : sessions.homeAddresses()), log: (line) => console.log(line) });
 const cfg = loadConfig();
@@ -9397,10 +9397,11 @@ function workspaceBusy() {
 }
 let peerAssistant: ReturnType<typeof createPeerAssistant> | undefined;
 if (peerExchange) {
-  const agents = workspaceAgents({
-    dataDir: DATA_DIR, jobs: sideJobs, bot: id => store.bot(id), publish: () => remoteDirectory?.publish?.(),
+  const createAgents = (dataDir: string) => workspaceAgents({
+    dataDir, jobs: sideJobs, bot: id => store.bot(id), publish: () => remoteDirectory?.publish?.(),
     available: bot => !botHolds.text(bot.id, threadLanguage(bot.threadId)), ...capabilityHost,
   });
+  let agents = createAgents(collaborationDir(DATA_DIR, remoteDirectory));
   const owner = (id: string) => directoryOwnerFor(id)!;
   const directory = hostsDirectory ? agentDirectory({
     dataDir: DATA_DIR, agents, people: peerExchange.entries, owner, live: id => sessions.isLive(id),
@@ -9413,12 +9414,14 @@ if (peerExchange) {
   const refresh = () => void workspaceLink?.sync(notify).catch(error => console.warn("Directory sync:", error.message));
   const poll = () => void peerAssistant?.poll().catch(error => console.warn("Personal agent sync:", error.message));
   function connect(remote: typeof remoteDirectory) {
+    const dir = collaborationDir(DATA_DIR, remote);
+    if (process.env.OMB_LOCAL_DESKTOP && remoteDirectory !== remote) agents = createAgents(dir);
     remoteDirectory = remote;
     workspaceLink = remote ?? directory?.local;
     servingWorkspace = remote && serveWorkspace(remote, agents, owner);
-    personal = personalRoutes(DATA_DIR, workspaceLink, directoryOwnerFor, event => broadcast(event, { adminOnly: true }));
+    personal = personalRoutes(dir, workspaceLink, directoryOwnerFor, event => broadcast(event, { adminOnly: true }));
     peerAssistant = workspaceLink?.exchange && !workspaceTeam() ? createPeerAssistant({
-      dir: DATA_DIR, store, exchange: workspaceLink.exchange, directory: workspaceLink.members, personLabel: workspaceLink.personLabel,
+      dir, store, exchange: workspaceLink.exchange, directory: workspaceLink.members, personLabel: workspaceLink.personLabel,
       ...capabilityHost,
     }) : undefined;
     refresh();
@@ -12709,7 +12712,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       return json(res, 401, { error: "Sign in to your workspace.", code: "workspace_login", workspaceMode: process.env.OMB_WORKSPACE_CLIENT });
     }
     if (!gate.auth) return json(res, gate.status, { error: gate.error, ...userErrorFields(gate), ...(gate.code ? { code: gate.code } : {}) });
-    if (process.env.OMB_WORKSPACE_CLIENT === "desktop" && method === "POST" && path === "/api/auth/logout" &&
+    if (process.env.OMB_WORKSPACE_CLIENT === "shared" && method === "POST" && path === "/api/auth/logout" &&
         url.searchParams.get("cancel") !== "1" && workspaceBusy()) {
       return json(res, 409, { error: "Workspace has active tasks.", code: "workspace_busy" });
     }
@@ -12748,7 +12751,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         res,
         200,
         auth.kind === "loopback"
-          ? { kind: "loopback", scopes: auth.scopes, environmentId: ENVIRONMENT_ID, ...(auth.trust ? { trust: auth.trust } : {}), ...(speakerFor(auth) ? { speaker: speakerFor(auth)! } : {}) } satisfies LoopbackSessionResponse
+          ? { kind: "loopback", scopes: auth.scopes, environmentId: ENVIRONMENT_ID, ...(process.env.OMB_LOCAL_DESKTOP && { workspaceMode: "desktop" }), ...(auth.trust ? { trust: auth.trust } : {}), ...(speakerFor(auth) ? { speaker: speakerFor(auth)! } : {}) } satisfies LoopbackSessionResponse
           : {
               kind: "session",
               id: auth.session.id,
@@ -14508,6 +14511,10 @@ if (CLOUD_HOME) registerCloudPower(cloudPower = createCloudPower({ dataDir: DATA
 
 botLink.start(); let pausedSent = starterAwake.paused().join(); store.onChange((change) => { if (change.type === "bot.deleted") botHolds.forget("bot", change.botId); if (change.type !== "bot" && change.type !== "bot.deleted") return; const paused = starterAwake.paused().join(); if (paused !== pausedSent) { pausedSent = paused; broadcast({ kind: "config", ...configStatus() }); } });
 server.listen(PORT, listenHost(server), async () => {
+  if (process.env.OMB_LOCAL_DESKTOP && process.send) {
+    process.once("disconnect", () => process.kill(process.pid, "SIGTERM"));
+    process.send({ cookieName: SESSION_COOKIE, ownerToken: desktopMutationToken });
+  }
   managedLogin?.listen(workspaceBusy, () => remoteDirectory, personalAccount!.joinDirectory);
   utilityParentPort?.seal(); companyRuntimeReady(); cloudHealth?.speed.ready(); signInTrace?.recover(); void tailnetShare.start(process.env); void lanShare.start();
   console.log(`openmausbot server on http://127.0.0.1:${PORT}`); publishListenUrl(server, DATA_DIR); launchListening(); startThreadRows(); // thread rows (registry-dual.ts): after listening, never on the way to it
@@ -14598,7 +14605,7 @@ const gracefulShutdown = createGracefulShutdown({
       webhookIngress?.server.close(); webhookIngress?.socketServer?.close(); botApi.close();
       tunnelListener?.close(); void tailnetShare.close(); void lanShare.close(); phoneRelay?.stop(); stopCloudHomeConnectedApps();
     },
-    () => managedLogin && remoteDirectory?.offline(),
+    () => (managedLogin || process.env.OMB_LOCAL_DESKTOP) && remoteDirectory?.offline(),
     () => phoneScreen.closeAll(),
     async () => { await managedDesktop.close(); await registry.disposeAll(); },
     async () => { await dataEngine.closeAll().catch((error) => console.warn("data: close failed", error)); },

@@ -14,6 +14,10 @@ export const companyOrigin = z.string().url().transform(value => new URL(value))
   (url.protocol === "https:" || (url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))),
 "Use a company HTTPS origin or a local HTTP server.").transform(url => url.origin);
 
+export function directoryEndpoint(origin: string) {
+  return origin === process.env.OMB_DIRECTORY_ORIGIN && process.env.OMB_DIRECTORY_INTERNAL || origin;
+}
+
 const credentials = z.object({ origin: companyOrigin, email: z.string().email().optional(), people: z.literal(true).optional(), cookie: z.string().regex(/^[\w-]+=omb_sess_[\w-]+$/) });
 const directory = z.object({ agents: z.array(z.object({
   id: z.string().regex(/^[\w-]{1,128}$/), name: z.string(), capabilities: z.array(z.string()),
@@ -38,7 +42,7 @@ export function loadWorkspaceLink(dataDir: string) {
 export function connectWorkspace(config: unknown, dataDir?: string) {
   const { origin, cookie, people, email } = credentials.parse(config);
   async function request(signal: AbortSignal, body?: object, path = "agents", onEvent?: StreamEvent) {
-    const response = await fetch(origin + (path.startsWith("agents") || path === "worker" ? "/api/directory/" : "/api/company/") + path, {
+    const response = await fetch(directoryEndpoint(origin) + (path.startsWith("agents") || path === "worker" ? "/api/directory/" : "/api/company/") + path, {
       method: body ? "POST" : "GET", redirect: "error", signal,
       headers: { origin, cookie, accept: onEvent ? "text/event-stream" : "application/json", "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -84,7 +88,7 @@ export function directoryLink({ origin, cookie, people, email }: { origin: strin
   const exchange = people ? async (action?: PeerAction) => await request(AbortSignal.timeout(8000), action, "exchanges?active") as Mailbox : undefined;
   const members = () => request(AbortSignal.timeout(5000), undefined, "exchanges?directory") as Promise<Mailbox>;
   return {
-    origin, signal: lifetime.signal,
+    origin, email, signal: lifetime.signal,
     expired: undefined as (() => void) | undefined,
     get online() { return online; },
     close() { lifetime.abort(); index.close(); },

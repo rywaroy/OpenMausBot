@@ -19,9 +19,9 @@ export interface EnvironmentDescriptor {
 export interface TeamSession { id: string; name: string; role: string }
 
 export type SessionState =
-  | { kind: "loopback"; trust?: "service"; speaker?: string }
+  | { kind: "loopback"; workspaceId?: string; trust?: "service"; speaker?: string }
   | { kind: "session"; id: string; label: string; workspaceUsername?: string; workspaceMode?: string; workspaceId?: string; email?: string; scopes: string[]; expiresAt: number; cloudGuest?: true; openedThreads?: string[]; reactor?: string; speaker?: string; team?: TeamSession; teamSignIn?: string }
-  | { kind: "unauthenticated"; error: string; workspaceLogin?: true; workspaceMode?: string; errorKey?: string }
+  | { kind: "unauthenticated"; error: string; workspaceOffline?: true; workspaceLogin?: true; workspaceMode?: string; errorKey?: string }
   | { kind: "unreachable"; error: string };
 
 type SessionProfile = { name?: string; email?: string; avatarUrl?: string };
@@ -60,7 +60,7 @@ export async function readSessionState(fetchImpl: typeof serverFetch = serverFet
   if (res.status === 401 || res.status === 403) {
     const fallback = typeof record.error === "string" ? record.error : `${res.status}`;
     const errorKey = typeof record.errorKey === "string" && record.errorKey.startsWith("serverError.") ? record.errorKey : undefined;
-    return { kind: "unauthenticated", ...(record.code === "workspace_login" && { workspaceLogin: true, workspaceMode }), error: serverErrorText(body, fallback), ...(errorKey ? { errorKey } : {}) };
+    return { kind: "unauthenticated", ...(record.code === "workspace_offline" && { workspaceOffline: true }), ...(record.code === "workspace_login" && { workspaceLogin: true, workspaceMode }), error: serverErrorText(body, fallback), ...(errorKey ? { errorKey } : {}) };
   }
   if (!res.ok) return { kind: "unreachable", error: `${res.status} ${res.statusText}` };
   if (record.kind === "session" && typeof record.id === "string") {
@@ -82,7 +82,7 @@ export async function readSessionState(fetchImpl: typeof serverFetch = serverFet
       } : {}),
     };
   }
-  return record.trust === "service" ? { kind: "loopback", trust: "service" } : { kind: "loopback", ...(typeof record.speaker === "string" ? { speaker: record.speaker } : {}) };
+  return record.trust === "service" ? { kind: "loopback", trust: "service" } : { kind: "loopback", ...(workspaceMode === "desktop" && typeof record.environmentId === "string" && { workspaceId: record.environmentId }), ...(typeof record.speaker === "string" ? { speaker: record.speaker } : {}) };
 }
 
 function teamSessionOf(value: unknown): TeamSession | null {
@@ -270,5 +270,5 @@ export function reloadWorkspace() {
 }
 
 export function workspaceModeLabel(mode?: string) {
-  return mode === "service" ? t("enterprise.serviceMode") : mode === "lab" ? t("enterprise.labMode") : t("enterprise.desktopMode");
+  return mode === "shared" ? t("enterprise.sharedMode") : mode === "service" ? t("enterprise.serviceMode") : mode === "lab" ? t("enterprise.labMode") : t("enterprise.desktopMode");
 }

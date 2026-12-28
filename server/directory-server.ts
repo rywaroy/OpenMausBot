@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,6 +24,7 @@ const emailEnabled = Boolean(process.env.OMB_SIGNIN_SMTP_URL?.trim());
 mkdirSync(dataDir, { recursive: true });
 const roster = member.extend({
   login: passwordRecord.optional(),
+  management: z.object({ url: companyOrigin, admins: z.array(z.string().email().toLowerCase()), keyHash: z.string().length(64) }).optional(),
   email: z.string().email().toLowerCase(), name: z.string().trim().min(1),
   employeeId: z.string().trim().min(1).optional(), department: z.string().trim().min(1).optional(),
 }).array().min(1).parse(JSON.parse(readFileSync(join(dataDir, "company-people.json"), "utf8")));
@@ -39,6 +41,9 @@ const sessions = new SessionRegistry({
   file: join(dataDir, "sessions.json"), emailScopes: email => members.includes(email) ? ["client"] : null,
 });
 sessions.revalidateEmailSessions();
+const tickets = new Map<string, { target: string; actor: string; session: string }>();
+const managedBy = (actor: string) => roster.flatMap(row => row.management?.admins.includes(actor)
+  ? [{ email: row.email, name: row.name, url: row.management.url }] : []);
 const cookieName = sessionCookieName(port, loadEnvironmentId(dataDir));
 const signIn = emailEnabled ? {
   emailSignIn: createEmailSignIn({ allow: { admins: [], members } }), sessions, cookieName,
@@ -57,6 +62,18 @@ const server = createServer(async (req, res) => {
     const method = req.method!;
     if (path === "/api/health" && method === "GET") return json(res, 200, { service: "openmausbot-directory" });
     if (req.headers.origin !== origin) return json(res, 403, { error: "Invalid directory origin." });
+    if (method === "POST" && path === "/api/auth/service") {
+      const { email, key } = z.object({ email: z.string().email(), key: z.string() }).parse(await readBody(req, 4096));
+      const user = roster.find(row => row.email === email);
+      if (!user?.management || createHash("sha256").update(key).digest("hex") !== user.management.keyHash) {
+        return json(res, 403, { error: "service" });
+      }
+      const issued = sessions.issue({ email, companyLink: "people", label: "Service", scopes: ["client"] });
+      res.setHeader("Set-Cookie", serializeSessionCookie(cookieName, issued.token, {
+        secure: origin.startsWith("https:"), maxAgeSeconds: cookieMaxAgeSeconds(issued.session),
+      }));
+      return json(res, 200, { email, name: user.name });
+    }
     if (method === "POST" && path === "/api/auth/password") {
       const parsed = passwordRequest.extend({ join: z.boolean() }).safeParse(await readBody(req, 4096));
       if (!parsed.success) return json(res, 400, { error: "invalid" });
@@ -75,7 +92,7 @@ const server = createServer(async (req, res) => {
           secure: origin.startsWith("https:"), maxAgeSeconds: cookieMaxAgeSeconds(issued.session),
         }));
       }
-      return json(res, 200, { email: user.email, name: user.name });
+      return json(res, 200, { email: user.email, name: user.name, managed: managedBy(user.email) });
     }
     if (signIn && (path === EMAIL_START_PATH || path === EMAIL_VERIFY_PATH)) {
       if (await emailSignInRoute(signIn, req, res, path, method)) return;
@@ -83,6 +100,24 @@ const server = createServer(async (req, res) => {
     const cookie = parseCookies(req.headers.cookie).get(cookieName);
     const session = sessions.authenticate(cookie, "company");
     if (!session?.companyLink || !session.email || !members.includes(session.email)) return json(res, 401, { error: "Sign in required." });
+    if (path === "/api/company/management") {
+      const entries = managedBy(session.email);
+      if (method === "GET") return json(res, 200, { entries });
+      if (method !== "POST") return json(res, 405, { error: "method" });
+      const body = z.union([z.object({ ticket: z.string().uuid() }), z.object({ target: z.string().email() })]).parse(await readBody(req, 4096));
+      if ("ticket" in body) {
+        const grant = tickets.get(body.ticket);
+        if (!grant || grant.target !== session.email || !sessions.isLive(grant.session)) return json(res, 403, { error: "grant" });
+        tickets.delete(body.ticket);
+        return json(res, 200, { actor: grant.actor });
+      }
+      const entry = entries.find(row => row.email === body.target);
+      if (!entry) return json(res, 403, { error: "manager" });
+      const ticket = randomUUID();
+      tickets.set(ticket, { target: entry.email, actor: session.email, session: session.id });
+      setTimeout(() => tickets.delete(ticket), 30000).unref();
+      return json(res, 200, { ...entry, ticket });
+    }
     const handled = await dispatchRoutes(routes, { req, res, url, path, method, json, readBody,
       auth: { kind: "session", session, via: "cookie", scopes: session.scopes } });
     if (!handled) json(res, 404, { error: "Unknown directory route." });
