@@ -1,4 +1,4 @@
-import { callingAgent } from "./call-identity.ts";
+import { callingAgent, type CallIdentity } from "./call-identity.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -32,6 +32,8 @@ export type Option = z.infer<typeof option>;
 export type Exchange = z.infer<typeof task> & {
   from: string;
   fromName?: string;
+  fromEmployeeId?: string;
+  fromDepartment?: string;
   expires: number;
   selected?: Option;
   approvals: string[];
@@ -41,13 +43,14 @@ export type Exchange = z.infer<typeof task> & {
 export interface Mailbox {
   people: { id: string; name: string; department?: string; capabilities: string[]; direct?: { id: string; description: string }[] }[];
   self: string;
+  profile?: CallIdentity["user"];
   items: Exchange[];
 }
 
 export function createPeerExchange(dir: string) {
   const file = join(dir, "company-decisions.json");
   const roster = join(dir, "company-people.json");
-  const directory = z.array(z.object({ name: text, email: z.string().email().toLowerCase(), department: z.string().trim().min(1).optional() }));
+  const directory = z.array(z.object({ name: text, email: z.string().email().toLowerCase(), employeeId: text.optional(), department: z.string().trim().min(1).optional() }));
   const grants = new Map<string, Extract<PeerAction, {kind: "publish"}>["grants"]>();
   const lastSeen = new Map<string, number>();
   const online = (email: string) => Date.now() - (lastSeen.get(email) ?? 0) < 30_000;
@@ -65,7 +68,8 @@ export function createPeerExchange(dir: string) {
     const member = members.find(m => m.email === email);
     if (!member) return [];
     const rows: DirectoryEntry[] = [];
-    for (const owner of members) {
+    for (const { email: id, name, department } of members) {
+      const owner = { email: id, name, department };
       if (owner.email === email) continue;
       const base = "remote-person-" + Buffer.from(owner.email).toString("base64url");
       const agents = new Map<string, DirectoryEntry>();
@@ -97,7 +101,7 @@ export function createPeerExchange(dir: string) {
       };
     };
     const contacts = members.filter(m => m.email !== email);
-    if (method === "GET" && url.searchParams.has("directory")) return json(res, 200, { self: email, people: contacts.map(contact), items: [] });
+    if (method === "GET" && url.searchParams.has("directory")) return json(res, 200, { self: email, profile: member, people: contacts.map(contact), items: [] });
     const input = method === "POST" ? action.safeParse(await readBody(req, 65536)) : undefined;
     if (input && !input.success) return json(res, 400, { error: "Invalid capability request." });
     const a = input?.data;
@@ -114,7 +118,7 @@ export function createPeerExchange(dir: string) {
         a.capability ? g.direct && g.id === a.capability : !g.direct && (!a.agent || g.agent === a.agent));
       if (!available || (a.capability && a.offer) || tasks.some(x => x.id === a.id) || (a.mode !== "read") !== !!a.offer)
         return json(res, 403, { error: "Capability unavailable." });
-      tasks.push({ ...a, from: email, fromName: member.name, state: "pending", expires: Date.now() + 60000, approvals: [] });
+      tasks.push({ ...a, from: email, fromName: member.name, fromDepartment: member.department, fromEmployeeId: member.employeeId, state: "pending", expires: Date.now() + 60000, approvals: [] });
     } else if (a) {
       const x = tasks.find(item => item.id === a.id && involved(item));
       if (!x) return json(res, 404, { error: "Unknown request." });

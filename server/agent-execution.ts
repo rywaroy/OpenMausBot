@@ -1,4 +1,5 @@
-import type { CallIdentity } from "./call-identity.ts";
+import { callerParams, type CallerParams } from "../shared/capability-sharing.ts";
+import { bindCaller, taskSchema, type CallIdentity } from "./call-identity.ts";
 import { z } from "zod";
 import { agentReply, type AgentReply, type DirectoryEntry } from "../shared/company-directory.ts";
 import { capabilityCatalog, fingerprint, withTools, type CatalogHost } from "./capability-sharing.ts";
@@ -8,7 +9,7 @@ import type { BotRecord } from "./store.ts";
 import type { SideJobText } from "./side-jobs.ts";
 
 export const binding = z.object({
-  id: z.string(), revision: z.string(),
+  id: z.string(), revision: z.string(), callerParams: callerParams.optional(),
   source: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("skill"), name: z.string() }),
     z.object({ kind: z.literal("mcp"), server: z.string(), tool: z.string(), readOnly: z.boolean(),
@@ -87,16 +88,16 @@ export function agentExecution(host: CatalogHost) {
       ask(id: string, question: string): Promise<AgentReply>;
     }): Promise<AgentReply> {
     const skills: string[] = [];
-    const tools: (Extract<Binding["source"], { kind: "mcp" }> & { revision: string })[] = [];
+    const tools: (Extract<Binding["source"], { kind: "mcp" }> & { revision: string; callerParams?: CallerParams })[] = [];
     let initial = -1;
-    for (const { id, source, revision } of bindings) {
+    for (const { id, source, revision, callerParams } of bindings) {
       if (source.kind === "skill") {
         const text = host.readSkill(bot, source.name);
         if (!text || !catalog.enabled(bot).some(s => s.name === source.name && s.sha256 === revision)) throw new Error("Published Skill changed.");
         skills.push(redactSecretsInText(text, bot.id));
       } else if (source.readOnly || help.direct) {
         if (id === help.readFirst && source.readOnly) initial = tools.length;
-        tools.push({ ...source, revision });
+        tools.push({ ...source, revision, callerParams, inputSchema: taskSchema(source.inputSchema, callerParams) });
       }
     }
     // DSH ACP can turn a literal MCP tool name in a Skill into a native call. The host owns the published tool session.
@@ -118,6 +119,10 @@ export function agentExecution(host: CatalogHost) {
         const tool = list.find(t => t.name === ref.tool);
         if (!tool || fingerprint([host.grantSpecs(mounted)[ref.server], fingerprint(tool)]) !== ref.revision) throw new Error("Published tool changed.");
         signal.throwIfAborted();
+        if (ref.callerParams?.length) {
+          args = structuredClone(args);
+          bindCaller(args, ref.callerParams, help.identity?.user);
+        }
         if (!ref.readOnly) {
           const key = fingerprint([ref.revision, args]);
           if (writes.has(key)) throw new Error("Duplicate write.");

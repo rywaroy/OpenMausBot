@@ -1,4 +1,4 @@
-import type { CallIdentity } from "./call-identity.ts";
+import { bindCaller, taskSchema, type CallIdentity } from "./call-identity.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -41,7 +41,7 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
 
   function identity(x: Exchange, workspaceId: string, bot: { id: string; name: string }): CallIdentity {
     return {
-      user: { email: x.from, name: x.fromName ?? x.from },
+      user: { email: x.from, name: x.fromName ?? x.from, employeeId: x.fromEmployeeId, department: x.fromDepartment },
       caller: { workspaceId: x.from, ...x.caller },
       executor: { workspaceId, agentId: bot.id, name: bot.name },
       traceId: x.id, depth: 1,
@@ -56,10 +56,13 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
       const tool = list.find(t => t.name === ref.tool);
       if (!tool?.annotations?.readOnlyHint) throw new Error("Capability is not an approved read-only lookup.");
       const args = typeof input === "string" ? z.record(z.string(), z.unknown()).parse(await choose(
-        "Extract arguments only according to this input schema. Do not include any extra fields. Use the given local date.", { request: input, capability: grant.description, schema: tool.inputSchema })) : input;
+        "Extract arguments only according to this input schema. Do not include any extra fields. Use the given local date.", { request: input, capability: grant.description, schema: taskSchema(tool.inputSchema ?? {}, ref.callerParams) })) : input;
       const name = approved ? grant.commit! : ref.tool;
       if (!allowsTool(bot.toolScope, { kind: "mcp", server: ref.server, name })) throw new Error("Tool unavailable.");
-      const output = await call(name, approved ? { ...args, ...approved } : args, interaction && identity(interaction.x, interaction.self, bot));
+      const origin = interaction && identity(interaction.x, interaction.self, bot);
+      const bound = structuredClone(args);
+      if (ref.callerParams?.length) bindCaller(bound, ref.callerParams, origin?.user ?? (await deps.directory()).profile);
+      const output = await call(name, approved ? { ...bound, ...approved } : bound, origin);
       return { args, evidence: output.content.map(c => c.text).join("\n"), options: output.structuredContent?.options ?? [] };
     });
   }
@@ -130,15 +133,18 @@ export function createPeerAssistant(deps: CapabilityHost & { exchange: NonNullab
         if (!tool || (!tool.annotations?.readOnlyHint && !g.approval) ||
           (g.signatures && g.signatures[index] !== fingerprint(tool))) throw new Error("Review updated tool.");
         write = !tool.annotations?.readOnlyHint;
-        const fields = tool.inputSchema?.properties;
+        const schema = taskSchema(tool.inputSchema ?? {}, ref.callerParams);
+        const fields = schema.properties;
         const noInput = !write && fields && !Object.keys(fields).length;
         const args: Record<string, unknown> = approved ? approved[index]! : noInput ? {} : z.record(z.string(), z.unknown()).parse(await choose(
           "Extract arguments for this specific tool according to its schema. Respect local date. Return only its arguments as JSON.",
-          { request: x.request, capability: g.description, skill: instructions, name: ref.tool, schema: tool.inputSchema, evidence }));
+          { request: x.request, capability: g.description, skill: instructions, name: ref.tool, schema, evidence }));
+        const origin = identity(x, x.to, bot);
+        bindCaller(args, ref.callerParams, origin.user);
         if (ref.callerField) args[ref.callerField] = x.from;
         params.push(args);
         if (g.approval && !approved) return;
-        const value = await call(ref.tool, args, identity(x, x.to, bot));
+        const value = await call(ref.tool, args, origin);
         evidence.push(redactSecretsInText(value.content.map(c => c.text).join("\n").slice(0, 12000), bot.id));
       });
     }

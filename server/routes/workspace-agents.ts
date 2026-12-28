@@ -1,5 +1,5 @@
 import { writeFileAtomic } from "../atomic.ts";
-import type { CallIdentity } from "../call-identity.ts";
+import { taskSchema, validMapping, type CallIdentity } from "../call-identity.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -21,7 +21,7 @@ const services = z.array(z.object({
 const settingsInput = z.object({
   enabled: z.boolean(), capabilities,
   readFirst: z.string().nullable().optional(),
-  bindings: z.array(binding.pick({ id: true, revision: true })).optional(),
+  bindings: z.array(binding.pick({ id: true, revision: true, callerParams: true })).optional(),
 });
 export class ServiceError extends Error {
   readonly status: number;
@@ -80,17 +80,23 @@ export function workspaceAgents(deps: CatalogHost & {
       enabled: !!existing && existing.enabled !== false,
       capabilities: existing?.capabilities ?? [bot.description?.slice(0, 100) || bot.name],
       lookup: existing?.lookup?.tool, readFirst: existing?.readFirst,
-      bindings: existing?.bindings?.map(({ id, revision }) => ({ id, revision })) ?? [],
+      bindings: existing?.bindings?.map(({ id, revision, callerParams }) => ({ id, revision, callerParams })) ?? [],
     });
     const record = existing ?? { botId: bot.id, capabilities: input.data.capabilities, textOnlyAcp: true as const };
     if (requested) {
       const bindings = current.filter(b => requested.some(r => r.id === b.id && r.revision === b.revision));
       if (bindings.length !== requested.length) return json(res, 409, { error: "Refresh changed capabilities." });
+      for (const b of bindings) {
+        const params = requested.find(r => r.id === b.id)!.callerParams;
+        if (!params?.length) continue;
+        if (b.source.kind !== "mcp" || !validMapping(b.source.inputSchema, params)) return json(res, 400, { error: "Invalid caller mapping." });
+        b.callerParams = params;
+      }
       const first = input.data.readFirst === undefined ? record.readFirst : input.data.readFirst;
       const selected = bindings.find(b => b.id === first);
       const source = selected?.source;
       if (input.data.readFirst && !source) return json(res, 400, { error: "Select the initial lookup." });
-      if (source && (source.kind !== "mcp" || !source.readOnly || Object.keys(source.inputSchema.properties ?? {}).length)) {
+      if (source && (source.kind !== "mcp" || !source.readOnly || Object.keys(taskSchema(source.inputSchema, selected?.callerParams).properties ?? {}).length)) {
         return json(res, 400, { error: "The initial lookup must be read-only and take no parameters." });
       }
       record.readFirst = selected?.id;

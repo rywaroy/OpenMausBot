@@ -1,7 +1,17 @@
 import { z } from "zod";
 
+export const callerAttribute = z.enum(["email", "name", "employeeId", "department"]);
+export const callerParams = z.array(z.object({ field: z.string().min(1), attribute: callerAttribute }));
+export type CallerParams = z.infer<typeof callerParams>;
+export type IdentityField = {
+  field: string;
+  description?: string;
+  role?: "caller" | "subject";
+  attribute?: z.infer<typeof callerAttribute>;
+};
+
 export const toolRef = z.object({
-  server: z.string().min(1), tool: z.string().min(1), callerField: z.string().min(1).optional(),
+  server: z.string().min(1), tool: z.string().min(1), callerField: z.string().min(1).optional(), callerParams: callerParams.optional(),
 }).strict();
 
 export const publication = z.object({
@@ -14,7 +24,7 @@ export type Publication = z.infer<typeof publication>;
 export type ToolRef = z.infer<typeof toolRef>;
 export type ToolSource = ToolRef & { description: string; readOnly: boolean; fields: string[] };
 export type CapabilitySource = {
-  id: string; name: string; description: string; skill?: string; mcp?: ToolRef; suggested: ToolRef[];
+  id: string; name: string; description: string; skill?: string; mcp?: ToolRef; suggested: ToolRef[]; fields?: IdentityField[];
 };
 export type SharingCatalog = {
   people: { name: string; id: string; department?: string }[];
@@ -30,5 +40,5 @@ export type AgentPublicationSettings = {
   enabled: boolean;
   capabilities: string[];
   lookup?: string;
-  bindings: { id: string; revision: string }[];
+  bindings: { id: string; revision: string; callerParams?: CallerParams }[];
 };

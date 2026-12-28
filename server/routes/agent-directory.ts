@@ -30,20 +30,21 @@ export function agentDirectory(deps: {
   const relay = workspaceRelay();
   const roster = join(deps.dataDir, "company-people.json");
   const profile = join(deps.dataDir, "workspace.json");
-  const localOwner = existsSync(profile) ? member.parse(JSON.parse(readFileSync(profile, "utf8"))) : undefined;
+  const profileSchema = member.extend({ employeeId: z.string().trim().min(1).optional() });
+  const localOwner = existsSync(profile) ? profileSchema.parse(JSON.parse(readFileSync(profile, "utf8"))) : undefined;
   const tasks = new Map<string, { traceId: string; deadline: AbortSignal; expires: number; requests: Set<string> }>();
   const local: WorkspaceLink = directoryLink({ origin: "local", cookie: "" }, deps.dataDir,
     (signal, body, path = "agents") => request(undefined, false, new URL(path, "http://localhost"), body, signal));
 
-  const readMembers = () => existsSync(roster) ? member.array().parse(JSON.parse(readFileSync(roster, "utf8"))) : [];
+  const readMembers = () => existsSync(roster) ? profileSchema.array().parse(JSON.parse(readFileSync(roster, "utf8"))) : [];
   function providers(email?: string, members = readMembers()) {
     const items: Provider[] = deps.agents.catalog().filter(a => !email || deps.visible(email, a.botId)).map(a => ({
-      ...a, target: publishedTarget(a.botId), workspace: localOwner,
+      ...a, target: publishedTarget(a.botId), workspace: localOwner && member.parse(localOwner),
       saved: local.savedFor(deps.owner(a.botId)),
     }));
     for (const [target, provider] of relay.providers) {
       const { agent, session, seen, email: owner } = provider;
-      const workspace = members.find(m => m.email === owner) ?? { name: owner, email: owner };
+      const workspace = member.parse(members.find(m => m.email === owner) ?? { name: owner, email: owner });
       const online = agent.online && Date.now() - seen < 15000;
       items.push({ ...agent, online, workspace, session, target, saved: new Set(agent.saved) });
     }
@@ -77,7 +78,7 @@ export function agentDirectory(deps: {
     }
     const signal = AbortSignal.any([abort, task.deadline]);
     const trace: CollaborationEvent[] = [];
-    const principal = email ? { email, name: members.find(m => m.email === email)?.name ?? email } : localOwner;
+    const principal = email ? members.find(m => m.email === email) ?? { email, name: email } : localOwner;
     async function execute(target: string, message: string, ancestors: string[], previous?: CallIdentity["executor"]): Promise<AgentReply> {
       signal.throwIfAborted();
       const agent = providers(email).find(p => p.target === target);
@@ -96,7 +97,7 @@ export function agentDirectory(deps: {
       const entries = visible.filter(p => p.online && !path.includes(p.target)).map(entry);
       const executor = { workspaceId: agent.workspace?.email ?? "local", agentId: agent.botId, name: agent.name };
       const identity: CallIdentity | undefined = principal && {
-        user: { email: principal.email, name: principal.name },
+        user: { email: principal.email, name: principal.name, department: principal.department, employeeId: principal.employeeId },
         caller: previous ?? { workspaceId: principal.email, ...input.caller },
         executor, traceId: task.traceId, depth,
       };

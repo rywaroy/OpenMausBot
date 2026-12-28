@@ -76,7 +76,34 @@ tail -n 2 ops/assets.txt.log ops/maintenance.txt.log support/helpdesk.txt.log
 - 写入和回查时 `identity.user.email` 为 `yaya@local.test`。你查询时该字段变为 `owner@local.test`，原记录的作者仍是丫丫。
 - 同一次委派里的工具共享 `traceId` 和原始用户。发生转交时，下一跳的 `caller` 对应上一跳的 `executor`，`depth` 加一。同一层的并列调用可能有相同的上一跳。
 - 查询公开工作记录时姓名是筛选条件。仅在查询对方的私人来源时，才需要对方已提供相应能力。身份传递沿用已有访问规则。
-- 自建 MCP 的接入说明见[身份接口](company-agents.md#identity-context)。普通工具需要声明接收身份，并在自己的存储层保存归属信息。
+- 自建 MCP 可参照[身份接口](company-agents.md#identity-context)接收完整调用链。现成工具可以直接使用下方参数映射。
+
+## 第三方 MCP 身份参数验收
+
+### 怎样配置
+
+1. 在提供服务的 Agent 上安装 MCP，打开「能力与共享 → 公开发布」，点击「重新识别」。按成员共享也可以在所选工具下配置。
+2. 勾选要发布的工具，展开「调用人身份」。系统用工具说明、完整字段路径和参数描述判断用途。确认建议后点「采用建议」，也可逐项选邮箱、姓名、工号或部门。收件人、被查询人、筛选条件保留「从任务提取」。
+3. 点击「发布到目录」或「保存更改」。以后调用时，系统从最初发起任务的用户资料填值。重新识别会保留同一工具版本已保存的选择。取消映射时选回「从任务提取」并保存。
+
+映射支持工具声明的字符串字段和嵌套对象里的字符串字段。工号和部门分别读取目录成员资料的 `employeeId` 和 `department`。已绑定的资料缺失时，系统会在调用前停止。第三方服务沿用安装时配置的账号及其权限，实际可用的发件地址仍取决于服务商设置。仅在工具本身接受相应参数时使用此方式。
+
+### 实测结果
+
+测试使用真实 DSH（`dshNewApi / agent-default`），个人工作区为「我」和「丫丫」，服务由综合服务部的「测试邮箱」提供。安装 [Mail MCP](https://github.com/martinzarfl/mail-mcp) 的 [npm 1.0.2 版](https://www.npmjs.com/package/@martinzarfl/mail-mcp/v/1.0.2)。SMTP 和 IMAP 均在本机回环地址运行，使用内存邮箱，无外部投递。
+
+模型识别出 `send_email.from` 对应调用人邮箱，`to`、`cc`、`bcc` 和 `advanced_search.criteria.from/to` 由任务提供。脚本校验建议后，通过发布接口确认唯一的发件人映射，回读已保存配置，再分别从两个个人 Agent 发起任务。两条发送请求都省略了发件人。
+
+| 任务 | 服务器实际收到的身份或条件 | 实际结果 |
+| --- | --- | --- |
+| 丫丫发给 receiver@local.test | SMTP 发件人 yaya@local.test | MAP-271，1 封 |
+| 我发给 receiver@local.test | SMTP 发件人 owner@local.test | MAP-436，1 封 |
+| 我查丫丫发出的邮件 | IMAP FROM yaya@local.test | 只返回 MAP-271 |
+| 丫丫查我发出的邮件 | IMAP FROM owner@local.test | 只返回 MAP-436 |
+
+最终验收 4/4 通过。SMTP 信封核对发件人、收件人和主题，IMAP 命令核对筛选条件，再核对模型回复有无混入另一封邮件。结果仅覆盖这组场景。第三方入口文件与 npm 包逐字节相同，`dist/index.js` 的 SHA-256 为 `a0cdb8c1d71f1e96d32d92c2de67592b2aa8a48b7e191a56cd1cf97156b5ee3d`。
+
+首次手动联调通过 4 项。单独搭建新环境时，曾在固定等待 4 秒后检索到空目录，该次任务未发信。最终复跑脚本改为先检查两个工作区已同步并显示在线，再执行上表任务。这个检查属于测试准备。完整命令、端口和结果文件见[复跑说明](../examples/workspace-lab/README.md#third-party-mcp)。
 
 ## 旧环境中无署名的青禾记录
 

@@ -141,6 +141,39 @@ answer and per-tool trace. Keep this folder private. See the
 [manual walkthrough](../../docs/workspace-lab-zh.md#身份传递验收)
 and [MCP contract](../../docs/company-agents.md#identity-context).
 
+### Third-party MCP
+
+Use the Node 24 and DSH prerequisites above. Pick an unused port range and a
+new lab folder. In one terminal, from the repository root, run
+
+```sh
+export LAB="$HOME/.openmausbot-lab-mail" LAB_PORT=27800
+export OMB_SOURCE="$HOME/.openmausbot-dev"
+export OMB_EMBEDDING_DIR="$HOME/.cache/openmausbot/bge-small-zh-v1.5/75c43b069aac4d136ba6bc1122f995fedcfd2781"
+node examples/workspace-lab/setup.mjs
+mkdir "$LAB/mail"
+npm install --prefix "$LAB/mail" --ignore-scripts --no-audit --no-fund @martinzarfl/mail-mcp@1.0.2 smtp-server@3.16.1 hoodiecrow-imap@2.1.0
+node examples/workspace-lab/mail-identity.mjs seed
+node examples/workspace-lab/start.mjs
+```
+
+Once the servers are listening, run in a second terminal
+
+```sh
+export LAB="$HOME/.openmausbot-lab-mail" LAB_PORT=27800
+node examples/workspace-lab/mail-identity.mjs
+```
+
+The script starts loopback SMTP and IMAP listeners at base +5 and +6,
+scans the npm package through the support bot, checks the suggestions
+before accepting the sender mapping and waits for discovery in both
+workspaces. Four real DSH tasks exercise two sends and reciprocal searches.
+Assertions compare SMTP envelopes, IMAP queries and returned subjects.
+The mailbox is in memory and has no relay. The lab saves the latest run
+to `$LAB/mail/result.json`, including the package entry point digest, task
+IDs and replies. Copy this file before rerunning. Stop the workspace launcher
+with Ctrl+C. See the [test report](../../docs/workspace-lab-zh.md#第三方-mcp-身份参数验收).
+
 ### 300 cases and DSH usage
 
 Use Node 24 and install the zstd command. In the second terminal, with

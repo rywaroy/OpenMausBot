@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, BookOpen, ChevronRight, Plug, RefreshCw } from "lucide-react";
-import type { AgentPublicationSettings as Service, PublicationSource, CapabilitySource, Publication, SharingCatalog, ToolRef } from "../../../shared/capability-sharing";
+import type { CallerParams, IdentityField, AgentPublicationSettings as Service, PublicationSource, CapabilitySource, Publication, SharingCatalog, ToolRef } from "../../../shared/capability-sharing";
 import { useStoreSelector } from "@/state/store-select";
 import { Collaborators } from "../CapabilityDirectory";
 import { api } from "@/state/api";
@@ -9,6 +9,43 @@ import { t } from "@/lib/i18n";
 const field = "w-full min-w-0 rounded-lg border border-hairline bg-panel px-3 py-2 text-sm text-ink";
 const label = "block space-y-1.5 text-[13px] font-medium text-ink";
 const same = (a: ToolRef, b: ToolRef) => a.server === b.server && a.tool === b.tool;
+
+const attributes = ["email", "name", "employeeId", "department"] as const;
+
+function CallerMapping({ fields, params, update }: {
+  fields?: IdentityField[]; params: CallerParams; update: (next: CallerParams) => void;
+}) {
+  if (!fields?.length) return null;
+  const suggested = fields.flatMap(({ field, attribute }) => attribute && !params.some(p => p.field === field)
+    ? [{ field, attribute }] : []);
+  return <details className="mt-2 space-y-2 border-t border-hairline pt-2 text-[13px]">
+    <summary className="cursor-pointer text-ink-secondary">{t("caps.mapping")} · {params.length
+      ? params.map(p => p.field + " ← " + t(`caps.${p.attribute}`)).join(", ")
+      : suggested.length ? t("caps.suggestions", { count: suggested.length }) : t("caps.task")}</summary>
+    <p className="text-xs text-ink-secondary">{t("caps.mappingHelp")}</p>
+    {suggested.length > 0 && <button type="button" className="ui-button ui-button-sm"
+      onClick={() => update([...params, ...suggested])}>
+      {t("caps.applyMapping")} · {suggested.map(p => p.field + " ← " + t(`caps.${p.attribute}`)).join(", ")}
+    </button>}
+    {fields.map(({ field: key, description, role, attribute }) => <label key={key} className="flex items-center justify-between gap-2">
+      <span className="min-w-0 break-words">
+        <span className="block font-medium">{key}</span>
+        {description && <span className="block text-xs text-ink-secondary">{description}</span>}
+        {role === "subject" && <span className="text-xs text-ink-secondary">{t("caps.subject")}</span>}
+      </span>
+      <select className="max-w-[50%] rounded-lg border border-hairline bg-panel px-2 py-1.5 text-ink"
+        value={params.find(p => p.field === key)?.attribute ?? ""} onChange={event => {
+          const next = params.filter(p => p.field !== key);
+          const value = attributes.find(a => a === event.target.value);
+          if (value) next.push({ field: key, attribute: value });
+          update(next);
+        }}>
+        <option value="">{t("caps.task")}</option>
+        {attributes.map(a => <option key={a} value={a}>{t(`caps.${a}`)}{a === attribute ? t("caps.recommended") : ""}</option>)}
+      </select>
+    </label>)}
+  </details>;
+}
 
 export function CapabilitySharing({ botId }: { botId: string }) {
   const [restricted, setRestricted] = useState(false);
@@ -39,7 +76,7 @@ function RestrictedSharing({ botId }: { botId: string }) {
     const load = async () => {
       const catalog = await api<SharingCatalog>(path, { signal });
       setData(catalog);
-      if (catalog.sources.every(s => catalog.published.some(g => g.id === s.id))) return;
+      if (!revision && catalog.sources.every(s => catalog.published.some(g => g.id === s.id))) return;
       setAnalyzing(true);
       const sources = await api<CapabilitySource[]>(path + "/suggest" + (revision ? "?refresh" : ""), { method: "POST", body: "{}", signal });
       setData(current => current && { ...current, sources });
@@ -145,11 +182,9 @@ function RestrictedSharing({ botId }: { botId: string }) {
             })} />}
             <span className="min-w-0">{tool.server} / {tool.tool}</span>
           </label>
-          {ref && tool.fields.length > 0 && <label className={label}><span>{t("caps.data")}</span>
-            <select className={field} value={ref.callerField ?? ""} onChange={e => patch({ tools: draft.tools.map(r => r === ref ? { ...r, callerField: e.target.value || undefined } : r) })}>
-              <option value="">{t("caps.full")}</option>
-              {tool.fields.map(f => <option key={f} value={f}>{t("caps.caller", { field: f })}</option>)}
-            </select></label>}
+          {ref && <CallerMapping fields={data.sources.find(s => s.mcp && same(s.mcp, ref))?.fields}
+            params={ref.callerParams ?? (ref.callerField ? [{ field: ref.callerField, attribute: "email" }] : [])}
+            update={callerParams => patch({ tools: draft.tools.map(r => r === ref ? { ...r, callerField: undefined, callerParams } : r) })} />}
         </div>;
       })}
       {write && <p className="text-[13px] text-ink-secondary">{t(selected.length > 1 ? "caps.singleWrite" : "caps.write")}</p>}
@@ -165,6 +200,7 @@ function RestrictedSharing({ botId }: { botId: string }) {
 function AgentPublication({ botId }: { botId: string }) {
   const path = "/api/bots/" + botId + "/publication";
   const [sources, setSources] = useState<PublicationSource[]>([]);
+  const [mappings, setMappings] = useState<Record<string, CallerParams>>({});
   const [selected, setSelected] = useState<string[]>([]);
   const [unavailable, setUnavailable] = useState<string[]>([]);
   const [analyzing, setAnalyzing] = useState(true);
@@ -188,6 +224,8 @@ function AgentPublication({ botId }: { botId: string }) {
         method: "POST", body: "{}", signal,
       });
       setSources(scan.sources);
+      setMappings(Object.fromEntries(data.bindings.filter(b => b.callerParams && scan.sources.some(s =>
+        s.id === b.id && s.revision === b.revision)).map(b => [b.id, b.callerParams!])));
       setUnavailable(scan.unavailable);
       setSelected(scan.sources.filter(s => data.bindings.some(b => b.id === s.id && b.revision === s.revision)).map(s => s.id));
     };
@@ -216,7 +254,7 @@ function AgentPublication({ botId }: { botId: string }) {
     setBusy(true);
     setError("");
     setNotice("");
-    const bindings = sources.filter(s => selected.includes(s.id)).map(({ id, revision }) => ({ id, revision }));
+    const bindings = sources.filter(s => selected.includes(s.id)).map(({ id, revision }) => ({ id, revision, callerParams: mappings[id] }));
     const next = { ...service, enabled, capabilities: enabled ? capabilities : service.capabilities, bindings: enabled ? bindings : service.bindings };
     try {
       await api(path, { method: "PUT", body: JSON.stringify({ enabled, capabilities: next.capabilities, bindings: next.bindings }) });
@@ -236,15 +274,19 @@ function AgentPublication({ botId }: { botId: string }) {
     </div>
     {unavailable.map(name => <p key={name} className="text-ink-secondary">{t("caps.offline", { name })}</p>)}
     {!analyzing && stale && <p role="alert" className="text-danger">{t("caps.changed")}</p>}
-    {!analyzing && sources.map(s => <label key={s.id} className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-hairline bg-card p-3">
-      <input type="checkbox" checked={selected.includes(s.id)} className="mt-1 shrink-0" onChange={e => toggle(s, e.target.checked)} />
-      <span className="min-w-0 space-y-1 break-words">
-        <span className="block font-medium">{s.name}</span>
-        <span className="block text-[13px] text-ink-secondary">{s.description}</span>
-        <span className="block text-xs text-ink-tertiary">{s.skill ? "Skill · " + s.skill : "MCP · " + s.mcp!.server + " / " + s.mcp!.tool}</span>
-        {s.readOnly === false && <span className="block text-xs text-danger">{t("discover.write")}</span>}
-      </span>
-    </label>)}
+    {!analyzing && sources.map(s => <div key={s.id} className="rounded-xl border border-hairline bg-card p-3">
+      <label className="flex cursor-pointer items-start gap-2.5">
+        <input type="checkbox" checked={selected.includes(s.id)} className="mt-1 shrink-0" onChange={e => toggle(s, e.target.checked)} />
+        <span className="min-w-0 space-y-1 break-words">
+          <span className="block font-medium">{s.name}</span>
+          <span className="block text-[13px] text-ink-secondary">{s.description}</span>
+          <span className="block text-xs text-ink-tertiary">{s.skill ? "Skill · " + s.skill : "MCP · " + s.mcp!.server + " / " + s.mcp!.tool}</span>
+          {s.readOnly === false && <span className="block text-xs text-danger">{t("discover.write")}</span>}
+        </span>
+      </label>
+      {selected.includes(s.id) && <CallerMapping fields={s.fields} params={mappings[s.id] ?? []}
+        update={params => setMappings({ ...mappings, [s.id]: params })} />}
+    </div>)}
     <p className="text-ink-secondary">{t("discover.companyHelp")}</p>
     <label className={label}><span>{t("caps.description")}</span>
       <textarea className={field} disabled={analyzing} rows={3} value={description} onChange={e => setDescription(e.target.value)} />

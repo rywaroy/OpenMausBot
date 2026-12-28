@@ -269,7 +269,8 @@ it("restricts published capabilities and requires two distinct owner approvals",
 it("publishes selected MCP operations, resolves saved agents on startup and consults another visible service", async ({ onTestFinished }) => {
   let record = "remote execution recorded";
   const docs = await startFakeHttpMcp({ tools: [{ name: "lookup", annotations: { readOnlyHint: true },
-    inputSchema: { type: "object", properties: { record: { type: "integer" } } } },
+    inputSchema: { type: "object", properties: { record: { type: "integer" },
+      actor: { type: "string", description: "Requester email" }, target: { type: "string", description: "Subject" } }, required: ["actor", "target"] } },
     { name: "snapshot", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {} } },
     { name: "update", inputSchema: { type: "object", properties: { value: { type: "string" } } } }],
     callResult(params) {
@@ -298,7 +299,8 @@ it("publishes selected MCP operations, resolves saved agents on startup and cons
   const helper = await create("Editor");
   const reviewer = await create("Reviewer");
   writeFileSync(join(dataDir, "routes.json"), JSON.stringify({
-    "Name these capabilities": JSON.stringify({ items: [{ index: 0, name: "Read", description: "Read one record" }] }),
+    "Name these capabilities": JSON.stringify({ items: [{ index: 0, name: "Read", description: "Read one record",
+      identities: [{ field: "actor", role: "caller", attribute: "email" }, { field: "target", role: "subject", attribute: "email" }] }] }),
     "EDITOR-RESULT": JSON.stringify({ action: "answer", answer: "COMBINED" }),
     "after-refresh": JSON.stringify({ action: "answer", answer: "saved", excerpts: ["after-refresh", "absent"] }),
     "WRITE-PROBE": JSON.stringify({ action: "tool", index: 2, args: { value: "sample" }, final: false }),
@@ -314,14 +316,18 @@ it("publishes selected MCP operations, resolves saved agents on startup and cons
     "REVIEW-SUBTASK": JSON.stringify({ action: "answer", answer: "REVIEW-DONE" }),
     "already working on this branch": JSON.stringify({ action: "answer", answer: "CYCLE-STOPPED" }),
     "CYCLE-REQUEST": JSON.stringify({ action: "ask", id: "remote-company-" + primary, question: "REPEAT" }),
-    "READ-REQUEST": JSON.stringify({ action: "tool", index: 0, args: { record: 42 } }),
+    "READ-REQUEST": JSON.stringify({ action: "tool", index: 0, args: { record: 42, actor: "spoof@example.test", target: "ada@example.test" } }),
   }));
   const admin = (id: string, method: string, body: object) => fetch(origin + "/api/bots/" + id + "/company-service", {
     method, headers: { origin, "content-type": "application/json" }, body: JSON.stringify(body),
   });
   const { sources } = await (await admin(primary, "POST", {})).json() as { sources: { id: string; revision: string; description: string }[] };
-  expect(sources[0]).toMatchObject({ description: "Read one record" });
-  const settings = { capabilities: ["Read records"], bindings: sources, enabled: true };
+  expect(sources[0]).toMatchObject({ description: "Read one record", fields: [
+    { field: "actor", role: "caller", attribute: "email" }, { field: "target", role: "subject" },
+  ] });
+  const mapping = (field: string) => ({ ...sources[0], callerParams: [{ field, attribute: "email" }] });
+  const settings = { capabilities: ["Read records"], bindings: [mapping("actor"), ...sources.slice(1)], enabled: true };
+  expect((await admin(primary, "PUT", { ...settings, bindings: [mapping("record")] })).status).toBe(400);
   expect((await admin(primary, "PUT", { ...settings, readFirst: sources[0]!.id })).status).toBe(400);
   expect((await admin(primary, "PUT", settings)).status).toBe(200);
   const editing = { capabilities: ["Edit"], enabled: true };
@@ -348,7 +354,7 @@ it("publishes selected MCP operations, resolves saved agents on startup and cons
     { agent: "Editor", depth: 2, matches: ["Reviewer"] },
     { agent: "Reviewer", depth: 3, event: "execute" },
   ] });
-  expect(docs.calls).toEqual([{ name: "lookup", arguments: { record: 42 } }]);
+  expect(docs.calls).toEqual([{ name: "lookup", arguments: { record: 42, actor: email, target: "ada@example.test" } }]);
   const cycle = () => link.query(agent, "CYCLE-REQUEST", AbortSignal.timeout(15000), "shared-task");
   expect((await cycle()).reply).toBe("CYCLE-STOPPED");
   expect((await cycle()).reply).toContain("already delegated");

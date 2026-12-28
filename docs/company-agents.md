@@ -58,9 +58,40 @@ reuse that target if it appears in the original assignment and resolves
 uniquely in the initiating account's directory. Visibility, depth and
 cycle checks still use the full target.
 
+### Third-party MCP parameter mapping
+
+The publication scan lists string properties and nested object paths. The
+capability model uses the tool's purpose and parameter descriptions to
+suggest caller attributes and flag subjects. Suggestions are advisory.
+The owner can accept, change or clear them per operation in **Caller identity**.
+Saving an ordinary publication stores the mapping on each selected binding.
+For member sharing the same mapping lives on each tool reference.
+
+```json
+{
+  "id": "<source id>",
+  "revision": "<scan revision>",
+  "callerParams": [
+    { "field": "actor.email", "attribute": "email" },
+    { "field": "operator", "attribute": "employeeId" }
+  ]
+}
+```
+
+Supported attributes are `email`, `name`, `employeeId` and `department`.
+The last two are optional strings in the directory's `company-people.json`
+or a local `workspace.json`. The host checks the selected paths against the
+tool schema, removes them from the argument generation schema and its
+required lists, then fills them from the original requester before execution.
+Missing values stop the operation. Leave recipients, lookup filters and
+record subjects unbound. Explicit string properties inside objects are
+supported. Arrays, references, union schemas and literal dots in keys are
+outside this mapping format. The connected service still uses its configured
+credentials. See the [unmodified MCP exercise](../examples/workspace-lab/README.md#third-party-mcp).
+
 ### MCP integration
 
-A tool opts in through its tool definition. The host supplies the context
+A tool opts in to full call metadata through its tool definition. The host supplies the context
 as a sibling of `arguments` on `tools/call`. Model-generated arguments
 remain separate. Existing tools that omit the declaration receive their
 usual parameters. Standard publication bindings include the declaration
