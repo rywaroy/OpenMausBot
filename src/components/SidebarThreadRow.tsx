@@ -297,7 +297,7 @@ export function threadRowActions(botId: string, dispatch: Dispatch<Action>) {
 
 type ThreadRowProps = {
   task: ThreadRowTask;
-  ownerId: string;
+  ownerId: string | null;
   current: boolean;
   folders?: BotProject[];
   activityLabel?: string;
@@ -411,7 +411,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
         type="button" data-sidebar-thread-row={task.threadId} aria-current={current ? "page" : undefined} draggable={draggable || undefined} data-look="sidebar-thread"
         title={[displayTitle, updatedStamp, status, closed ? t("task.closed") : null, archived ? t("task.archived") : null, snoozed ? t("task.snoozed") : null, task.unread ? t("task.unread") : null].filter(Boolean).join(" · ")}
         {...(selectMode ? { role: "checkbox", "aria-checked": checked, "aria-disabled": !tickable, "aria-label": t("task.bulk.rowCheck", { title: displayTitle }) } : {})}
-        onClick={choose} onDoubleClick={selectMode ? undefined : startRename} onContextMenu={contextMenu} {...(selectMode ? {} : readAheadIntent(ownerId, task.threadId))}
+        onClick={choose} onDoubleClick={selectMode ? undefined : startRename} onContextMenu={contextMenu} {...(selectMode || !ownerId ? {} : readAheadIntent(ownerId, task.threadId))}
         onKeyDown={(event) => { if (opensRowMenuFromKey(event.key, event.shiftKey, selectMode)) { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); openMenu(rect.left, rect.bottom); } }}
         className={cn("flex min-w-0 flex-1 items-center gap-2 rounded-md pl-6 pr-1 text-left text-[13px] font-medium outline-none focus-visible:ring-1 focus-visible:ring-accent/60", "min-h-8 py-1.5", current ? "font-semibold text-ink" : "text-ink-secondary hover:text-ink", panel && "rounded-[8px] py-2 pl-3.5 pr-3.5 text-[14px] text-ink", selectMode && "pl-1.5", selectMode && !tickable && "cursor-not-allowed opacity-60")}>
         {selectMode && <span aria-hidden="true" title={tickable ? undefined : t("task.bulk.running")}
@@ -491,24 +491,24 @@ export function useThreadRowMenu({ task, displayTitle, ownerId, folders, main = 
   const [publicUrl, setPublicUrl] = useState<string | null>(null);
   useEffect(() => {
     setPublicUrl(null);
-    if (!menu) return;
+    if (!menu || !ownerId) return;
     let active = true;
     void api<{ publicUrl?: string | null }>("/api/settings/custom-domain", { background: true }).then((domain) => {
       if (active) setPublicUrl(domain.publicUrl || null);
     }).catch(() => { if (active) setPublicUrl(null); });
     return () => { active = false; };
-  }, [menu]);
-  const webLink = publicUrl ? threadWebRefUrl({ botId: ownerId, threadId: task.threadId }, publicUrl) : null;
+  }, [menu, ownerId]);
+  const webLink = publicUrl && ownerId ? threadWebRefUrl({ botId: ownerId, threadId: task.threadId }, publicUrl) : null;
   const menuMotion = useHeldMenuMotion(menu);
   const [deleting, setDeleting] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const archived = isArchived(task);
   const snoozed = isSnoozed(task);
   const menuRef = useRef<HTMLDivElement>(null);
-  const copyLink = () => {
+  const copyLink = ownerId && (() => {
     setMenu(null);
     void copyText(threadRefUrl({ botId: ownerId, threadId: task.threadId }, publicUrl && threadLinkServer(publicUrl)));
-  };
+  });
   const regenerateTitle = () => {
     if (!onRegenerateTitle || regenerating) return;
     setRegenerating(true);
@@ -541,11 +541,11 @@ export function useThreadRowMenu({ task, displayTitle, ownerId, folders, main = 
     {menuMotion.shown && menuMotion.value && createPortal(<div ref={menuRef} data-thread-overlay role="group" aria-label={t("task.actions", { title: displayTitle })} style={menuMotion.value}
       className={cn("fixed z-50 max-h-[calc(100vh-16px)] w-[220px] overflow-y-auto", MENU_SHEET, menuMotion.className)} {...menuMotion.exitProps}
       onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setMenu(null); actionRef.current?.focus(); } }}>
-      {advanced && <button type="button" onClick={copyLink} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Link2 size={16} />{t("task.copyLink")}</button>}
+      {advanced && copyLink && <button type="button" onClick={copyLink} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Link2 size={16} />{t("task.copyLink")}</button>}
       {advanced && webLink && <button type="button" onClick={() => { setMenu(null); void copyText(webLink); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Link2 size={16} />{t("task.copyLink")} (HTTP{webLink.startsWith("https:") ? "S" : ""})</button>}
       {!task.sharedChat && <button type="button" onClick={onStartRename} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><TextCursorInput size={16} />{t("task.renameAria")}</button>}
       {onMemory && <button type="button" data-thread-memory="" onClick={() => { setMenu(null); onSelect?.(task); onMemory(task); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Brain size={16} />{t("memory.title")}</button>}
-      {advanced && <ShareRowItems botId={ownerId} task={task} onPicked={() => setMenu(null)} />}
+      {advanced && ownerId && <ShareRowItems botId={ownerId} task={task} onPicked={() => setMenu(null)} />}
       {advanced && onRegenerateTitle && !task.sharedChat && <button type="button" disabled={regenerating} aria-busy={regenerating} onClick={regenerateTitle} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover disabled:opacity-40">{regenerating ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}{regenerating ? t("task.regeneratingTitle") : t("task.regenerateTitle")}</button>}
       {advanced && onMove && Boolean(folders?.length) && <label className="block rounded-md px-2 py-1.5 text-[13px] text-ink"><span className="mb-1 flex items-center gap-2 text-ink-secondary"><FolderInput size={16} />{t("folder.move")}</span>
         <Select size="sm" className="w-full" aria-label={t("folder.moveNamed", { title: task.title })} value={folders?.some((folder) => folder.id === task.projectId) ? task.projectId : ""}

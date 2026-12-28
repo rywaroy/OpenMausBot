@@ -27,7 +27,7 @@ function Workspace() {
   });
 }
 
-it("opens a saved agent from the sidebar, sends a follow-up and starts a blank chat", async ({ onTestFinished }) => {
+it("streams a saved agent follow-up and manages its conversations from the shared menu", async ({ onTestFinished }) => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");
   document.body.append(host);
@@ -42,15 +42,20 @@ it("opens a saved agent from the sidebar, sends a follow-up and starts a blank c
   const threadId = crypto.randomUUID();
   const turns: DirectoryTurn[] = [{ id: 1, at: 1, message: "First question", reply: "First answer" }];
   const sent: object[] = [];
+  let archivedAt: number | undefined;
+  let title = "First question";
   vi.mocked(api).mockImplementation(async (url, init) => {
     if (init?.method === "POST") {
       const body = JSON.parse(String(init.body));
       sent.push(body);
-      turns.push({ id: 2, at: 2, message: body.message, reply: null });
+      if (body.action === "delete") turns.length = 0;
+      else if (body.action === "archive") archivedAt = body.archived ? Date.now() : undefined;
+      else if (body.action === "rename") title = body.title;
+      else turns.push({ id: 2, at: 2, message: body.message, reply: null });
       publishLiveFrame({ kind: "directory.chat" });
       return { id: 2 };
     }
-    if (url === path) return [{ id: target, name: "Guide", workspace: "Ada", threads: [{ threadId, title: "First question", lastId: turns.length, status: turns.at(-1)?.reply ? "done" : "working" }] }];
+    if (url === path) return [{ id: target, name: "Guide", workspace: "Ada", threads: turns.length ? [{ threadId, title, archivedAt, updatedAt: Date.now(), pinned: false, lastId: turns.length, status: turns.at(-1)?.reply ? "done" : "working" }] : [] }];
     if (url === path + "?" + new URLSearchParams({ target, threadId })) return [...turns];
     throw new Error(url);
   });
@@ -74,7 +79,40 @@ it("opens a saved agent from the sidebar, sends a follow-up and starts a blank c
   turns[1] = { ...turns[1], reply: "Second answer" };
   await act(async () => publishLiveFrame({ kind: "directory.chat" }));
   expect(host.querySelector("main")?.textContent).toContain("Second answer");
-  await act(async () => host.querySelector<HTMLButtonElement>("main header button[title]")!.click());
+  const click = (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click());
+  const menu = '[data-chathead-pill] [aria-haspopup="menu"]';
+  await click(menu);
+  expect(document.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent).toContain("First question");
+  for (const key of ["rename-thread", "pin-thread", "archive-thread", "about"]) {
+    expect(document.querySelector(`[data-menu-key="${key}"]`)).not.toBeNull();
+  }
+  await click('[data-menu-key="new-thread"]');
+  expect(host.querySelector('[role="log"]')?.textContent).not.toContain("Second answer");
+  await click(menu);
+  await click(`[data-menu-key="thread:${threadId}"]`);
+  expect(host.querySelector("main")?.textContent).toContain("Second answer");
+  await click(menu);
+  await click('[data-menu-key="archive-thread"]');
+  expect(host.querySelector('[role="log"]')?.textContent).not.toContain("Second answer");
+  await click(menu);
+  await click('[data-menu-key="archived"]');
+  await click(`[data-menu-key="${threadId}"]`);
+  expect(host.querySelector("main")?.textContent).toContain("Second answer");
+  await click(menu);
+  await click('[data-menu-key="rename-thread"]');
+  const name = host.querySelector<HTMLInputElement>("[data-chathead-pill] input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Travel");
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => { name.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  expect(host.querySelector("[data-chathead-conversation]")?.textContent).toBe("Travel");
+  await click(menu);
+  await click('[data-menu-key="delete-thread"]');
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Travel");
+  expect(sent).toHaveLength(4);
+  await click('[role="alertdialog"] button:last-child');
+  expect(sent.at(-1)).toEqual({ action: "delete", target, threadId });
   expect(host.querySelector('[role="log"]')?.textContent).not.toContain("Second answer");
   expect(host.querySelector("textarea")?.value).toBe("");
 });

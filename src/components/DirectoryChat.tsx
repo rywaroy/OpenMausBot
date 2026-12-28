@@ -1,9 +1,9 @@
-import { ArrowUp, Pin, PinOff, Plus } from "lucide-react";
+import { ArchiveRestore, ArrowUp, Check, Pencil, Pin, PinOff, Plus, Trash2, X } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { DirectoryTurn, SavedAgent } from "../../shared/company-directory";
+import type { DirectoryThread, DirectoryTurn, SavedAgent } from "../../shared/company-directory";
 import { cn } from "@/lib/cn";
-import { useDraft } from "@/lib/drafts";
-import { t } from "@/lib/i18n";
+import { restoreComposerDraft, useDraft } from "@/lib/drafts";
+import { activeLocale, t } from "@/lib/i18n";
 import { listenLiveFrames } from "@/lib/live-events";
 import { StreamingReplyContext } from "@/state/live-reply";
 import { MAUS_COLOR_NAMES } from "@/lib/mascot";
@@ -19,13 +19,25 @@ import { ChatMarkdown } from "./ChatMarkdown";
 import { WindowDragStrip } from "./DesktopCapabilities";
 import { ChatBackdrop } from "./GlassScrollFrame";
 import { CopyButton } from "./MessageActions";
-import { Select } from "./Select";
+import { useSharedClock } from "@/lib/shared-clock";
+import { useModalDialog } from "@/hooks/use-modal-dialog";
+import { ConversationPill, ConversationTitle, conversationActions, conversationItem } from "./ChatHeadPill";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { RenameTitle } from "./RenameTitle";
+import type { SidebarMenuItem } from "./SidebarPopoverMenu";
+import { Layer } from "./Layer";
+import { SidebarThreadRow, useRelativeNow } from "./SidebarThreadRow";
+import { UndoToast, useUndoToast } from "./UndoToast";
 import { rowSelectedSurface } from "./SidebarRowMarkers";
 
 const path = "/api/directory/chats";
 const post = (body: object) => api(path, { method: "POST", body: JSON.stringify(body) });
 
+type ThreadChange = { action: "rename"; title: string } | { action: "pinThread"; pinned: boolean }
+  | { action: "archive"; archived: boolean } | { action: "delete" };
+
 interface SavedAgents {
+  change(target: string, threadId: string, update: ThreadChange): void;
   agents: SavedAgent[];
   failed: boolean;
   refresh(): Promise<void>;
@@ -42,6 +54,7 @@ export function SavedAgentsProvider({ children }: { children: ReactNode }) {
   const dispatch = useStoreDispatch();
   const [agents, setAgents] = useState<SavedAgent[]>([]);
   const [failed, setFailed] = useState(false);
+  const [toast, setToast] = useUndoToast();
   const version = useRef(0);
   const lastThread = useRef(new Map<string, string>());
   const refresh = useCallback(async () => {
@@ -49,6 +62,7 @@ export function SavedAgentsProvider({ children }: { children: ReactNode }) {
     try {
       const next = await api<SavedAgent[]>(path, { background: true });
       if (request === version.current) {
+        for (const agent of next) agent.threads.sort((a, b) => Number(b.pinned) - Number(a.pinned));
         setAgents(next);
         setFailed(false);
       }
@@ -75,16 +89,62 @@ export function SavedAgentsProvider({ children }: { children: ReactNode }) {
   }, [current]);
   const open = (target: string, threadId?: string) => {
     const agent = agents.find(a => a.id === target);
-    const unread = agent?.threads.find(thread => thread.unread);
+    const visible = agent?.threads.filter(thread => !thread.archivedAt);
+    const unread = visible?.find(thread => thread.unread);
     dispatch({ type: "showDirectoryChat", target, threadId: threadId ?? unread?.threadId ??
-      lastThread.current.get(target) ?? agent?.threads[0]?.threadId ?? randomUuid() });
+      lastThread.current.get(target) ?? visible?.[0]?.threadId ?? randomUuid() });
   };
-  return <SavedContext.Provider value={{ agents: enabled ? agents : [], failed, refresh, open }}>{children}</SavedContext.Provider>;
+  const previous = useRef(agents);
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = agents;
+    if (!current) return;
+    const { target, threadId } = current;
+    const agent = agents.find(a => a.id === target);
+    const old = before.find(a => a.id === target)?.threads.find(row => row.threadId === threadId);
+    if (!agent) return;
+    const selected = agent.threads.find(row => row.threadId === threadId);
+    if (selected?.archivedAt || (old && !selected)) {
+      const next = agent.threads.find(row => !row.archivedAt);
+      dispatch({ type: "showDirectoryChat", target, threadId: next?.threadId ?? randomUuid() });
+    }
+  }, [agents, current, dispatch]);
+  const change = async (target: string, threadId: string, update: ThreadChange) => {
+    try {
+      await post({ target, threadId, ...update });
+      if (update.action === "delete") restoreComposerDraft(`directory:${target}:${threadId}`, { text: "", attachments: [] });
+      if (update.action === "archive" && update.archived) {
+        setToast({ text: t("sidebar.threads.hidden"), undo: () => change(target, threadId, { action: "archive", archived: false }) });
+      }
+      if (update.action === "archive" && !update.archived) {
+        setToast(null);
+        await refresh();
+        open(target, threadId);
+      }
+    } catch { setFailed(true); }
+  };
+  return <SavedContext.Provider value={{ agents: enabled ? agents : [], failed, refresh, open, change }}>
+    {children}
+    <UndoToast toast={toast} onDone={() => setToast(null)} />
+  </SavedContext.Provider>;
 }
 
 function SavedAvatar({ agent, size }: { agent: SavedAgent; size: number }) {
   const color = MAUS_COLOR_NAMES[agent.id.charCodeAt(agent.id.length - 1) % MAUS_COLOR_NAMES.length];
   return <BotAvatar bot={{ name: agent.name, color }} size={size} state={agent.online === false ? "sleeping" : "idle"} />;
+}
+
+function SavedThreadRows({ agent, current, onSelect }: { agent: SavedAgent; current: string; onSelect: (id: string) => void }) {
+  const { change } = useSavedAgents();
+  const now = useRelativeNow();
+  return agent.threads.filter(row => !row.archivedAt).map(row =>
+    <SidebarThreadRow key={row.threadId} ownerId={null} task={{ ...row, busy: row.status === "working" }}
+      locale={activeLocale()} current={current === row.threadId} now={now}
+      onSelect={() => onSelect(row.threadId)}
+      onRename={(_, title) => change(agent.id, row.threadId, { action: "rename", title })}
+      onDelete={() => change(agent.id, row.threadId, { action: "delete" })}
+      onArchive={() => change(agent.id, row.threadId, { action: "archive", archived: true })}
+      onPin={(_, pinned) => change(agent.id, row.threadId, { action: "pinThread", pinned })} />);
 }
 
 export function SavedAgentRows({ agents, compact, onOpened }: { agents: SavedAgent[]; compact: boolean; onOpened?: () => void }) {
@@ -104,7 +164,7 @@ export function SavedAgentRows({ agents, compact, onOpened }: { agents: SavedAge
     {agents.map(agent => {
       const selected = current?.target === agent.id;
       const working = agent.threads.some(thread => thread.status === "working");
-      const unread = agent.threads.some(thread => thread.unread);
+      const unread = agent.threads.some(thread => !thread.archivedAt && thread.unread);
       const detail = [agent.workspace, agent.online === false && t("discover.offline")].filter(Boolean).join(" · ");
       const label = [agent.name, detail].filter(Boolean).join(" · ");
       const pinLabel = t(agent.pinned ? "sidebar.bot.unpin" : "sidebar.bot.pin");
@@ -127,22 +187,88 @@ export function SavedAgentRows({ agents, compact, onOpened }: { agents: SavedAge
             {agent.pinned ? <PinOff size={15} /> : <Pin size={15} />}
           </button>}
         </div>
-        {selected && showThreads && !compact && agent.threads.length > 1 && agent.threads.map(thread =>
-          <button key={thread.threadId} onClick={() => choose(agent.id, thread.threadId)} aria-current={current.threadId === thread.threadId}
-            className="flex w-full items-center gap-2 rounded-lg py-2 pe-3 ps-12 text-start text-[13px] text-ink-secondary hover:bg-control aria-current:bg-raised aria-current:text-ink">
-            <span className="truncate">{thread.title}</span>
-            {thread.unread && <span aria-label={t("task.unread")} className="size-2 shrink-0 rounded-full bg-accent" />}
-          </button>)}
+        {selected && showThreads && !compact &&
+          <SavedThreadRows agent={agent} current={current.threadId} onSelect={id => choose(agent.id, id)} />}
       </div>;
     })}
     {failed && <p role="alert" className="text-xs text-danger">{t("plans.offline")}</p>}
   </section>;
 }
 
+function SavedAgentInfo({ agent, close }: { agent: SavedAgent; close: () => void }) {
+  const dialog = useRef<HTMLDivElement>(null);
+  useModalDialog(dialog, close);
+  return <Layer modal>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3" onMouseDown={e => { if (e.target === e.currentTarget) close(); }}>
+      <div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("chat.aboutBot", { name: agent.name })}
+        className="ui-modal w-full max-w-sm border border-hairline bg-panel p-5 text-ink shadow-2xl">
+        <div className="flex items-center gap-3">
+          <SavedAvatar agent={agent} size={36} />
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-base font-semibold">{agent.name}</h2>
+            <p className="truncate text-xs text-ink-secondary">{[agent.workspace, t(agent.online === false ? "discover.offline" : "devicesPage.status.online")].filter(Boolean).join(" · ")}</p>
+          </div>
+          <button aria-label={t("common.close")} onClick={close} className="ui-icon-button"><X size={18} /></button>
+        </div>
+        <p className="mt-4 max-h-[55dvh] overflow-auto text-sm text-ink-secondary [overflow-wrap:anywhere]">{agent.description}</p>
+      </div>
+    </div>
+  </Layer>;
+}
+
+function SavedChatHead({ agent, thread }: { agent: SavedAgent; thread?: DirectoryThread }) {
+  const { open, change } = useSavedAgents();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [mode, setMode] = useState<"rename" | "delete" | "about" | null>(null);
+  const now = useSharedClock(30_000, menuOpen);
+  const conversation = thread?.title ?? t("task.untitledConversation");
+  const working = thread?.status === "working";
+  const onToggle = () => setMode("about");
+  const items = agent.threads.filter(row => !row.archivedAt).map(row =>
+    conversationItem({ ...row, working: row.status === "working" }, row.title, row.updatedAt, now, row.threadId === thread?.threadId,
+      () => open(agent.id, row.threadId)));
+  if (!thread) items.unshift({ key: "draft", label: conversation, checked: true, trailing: <Check size={16} />, onSelect: () => {} });
+  items[0].heading = t("botPanel.conversations.title");
+  const extra: SidebarMenuItem[] = [];
+  if (thread) {
+    extra.push({ key: "rename-thread", label: t("task.renameAria"), icon: <Pencil size={16} />, onSelect: () => setMode("rename") });
+    extra.push({ key: "delete-thread", label: t("task.deleteAria"), icon: <Trash2 size={16} className="text-danger" />,
+      disabled: working, onSelect: () => setMode("delete") });
+  }
+  const archived = agent.threads.filter(row => row.archivedAt);
+  if (archived.length) extra.push({
+    key: "archived", label: t("task.archived"), icon: <ArchiveRestore size={16} />, separatorBefore: true, onSelect: () => {},
+    submenu: archived.map(row => ({
+      key: row.threadId, label: row.title, subtitle: t("task.unarchive"),
+      onSelect: () => change(agent.id, row.threadId, { action: "archive", archived: false }),
+    })),
+  });
+  items.push(...conversationActions({
+    name: agent.name, pinned: thread?.pinned, onAbout: onToggle, extra,
+    onPin: thread && (() => change(agent.id, thread.threadId, { action: "pinThread", pinned: !thread.pinned })),
+    onArchive: thread && !working ? () => change(agent.id, thread.threadId, { action: "archive", archived: true }) : undefined,
+    onNew: () => open(agent.id, randomUuid()),
+  }));
+  return <>
+    <ConversationPill face={<SavedAvatar agent={agent} size={28} />} open={mode === "about"} onToggle={onToggle}
+      profileLabel={t("chat.openProfileAria", { name: agent.name })} items={items} menuOpen={menuOpen} setMenuOpen={setMenuOpen}
+      triggerLabel={[t("chat.showConversations", { name: agent.name }), conversation].join(", ")}
+      details={<ConversationTitle name={agent.name} conversation={conversation} working={working ? t("chat.activity.working") : null} />}
+      nameField={thread && mode === "rename" && <RenameTitle value={thread.title} startEditing maxLength={80}
+        inputClassName="h-[39px] w-[200px] max-w-full rounded-e-full ps-1 pe-3 text-[14px] font-medium"
+        onEditingChange={editing => { if (!editing) setMode(null); }}
+        onCommit={title => change(agent.id, thread.threadId, { action: "rename", title })} />} />
+    {mode === "about" && <SavedAgentInfo agent={agent} close={() => setMode(null)} />}
+    {thread && <ConfirmDialog open={mode === "delete"} title={t("task.deleteConfirm")} body={t("task.deleteBody", { title: thread.title })}
+      confirmLabel={t("task.deleteAria")} confirmDisabled={working} onCancel={() => setMode(null)}
+      onConfirm={() => { setMode(null); change(agent.id, thread.threadId, { action: "delete" }); }} />}
+  </>;
+}
+
 export function DirectoryChat({ target, threadId }: { target: string; threadId: string }) {
   const { agents, open, failed } = useSavedAgents();
   const agent = agents.find(a => a.id === target);
-  const thread = agent?.threads.find(row => row.threadId === threadId);
+  const thread = agent?.threads.find(row => row.threadId === threadId && !row.archivedAt);
   const [turns, setTurns] = useState<DirectoryTurn[]>([]);
   const [loadFailed, setLoadFailed] = useState(false);
   const [reload, setReload] = useState(0);
@@ -219,16 +345,7 @@ export function DirectoryChat({ target, threadId }: { target: string; threadId: 
     <ChatBackdrop />
     <WindowDragStrip />
     <header className="relative flex min-h-16 shrink-0 items-center justify-center gap-2 px-4 py-2 max-md:ps-14">
-      <SavedAvatar agent={agent} size={36} />
-      <div className="min-w-0 max-w-[60%]">
-        <h2 className="truncate text-sm font-semibold">{agent.name}</h2>
-        <p className="truncate text-xs text-ink-secondary">{[agent.workspace, t(online ? "devicesPage.status.online" : "discover.offline")].filter(Boolean).join(" · ")}</p>
-      </div>
-      {agent.threads.length > 0 && <Select variant="pill" size="sm" className="max-w-[32%]" aria-label={t("task.switch")}
-        value={threadId} onChange={e => open(target, e.target.value)}>
-        {!thread && <option value={threadId}>{t("task.untitledConversation")}</option>}
-        {agent.threads.map(row => <option key={row.threadId} value={row.threadId}>{row.title}{row.unread ? " · " + t("task.unread") : ""}</option>)}
-      </Select>}
+      <SavedChatHead agent={agent} thread={thread} />
       <button type="button" title={newThread} aria-label={newThread} className="ui-icon-button shrink-0" onClick={() => open(target, randomUuid())}><Plus size={18} /></button>
     </header>
     <div ref={log} role="log" aria-label={agent.name} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">

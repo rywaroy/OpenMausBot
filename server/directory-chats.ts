@@ -12,6 +12,10 @@ const address = z.object({ target, threadId: z.string().uuid() });
 const historyQuery = address.extend({ action: z.literal("history").default("history") });
 const action = z.discriminatedUnion("action", [
   address.extend({ action: z.literal("send"), message: z.string().trim().min(1).max(20000) }),
+  address.extend({ action: z.literal("rename"), title: z.string().trim().min(1).max(80) }),
+  address.extend({ action: z.literal("pinThread"), pinned: z.boolean() }),
+  address.extend({ action: z.literal("archive"), archived: z.boolean() }),
+  address.extend({ action: z.literal("delete") }),
   address.extend({ action: z.literal("read"), through: z.number().int().positive() }),
   z.object({ action: z.literal("pin"), target, pinned: z.boolean() }),
 ]);
@@ -28,14 +32,20 @@ export function directoryChats(db: DatabaseSync): ChatHandler {
       message TEXT NOT NULL, reply TEXT, unread INTEGER DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS chat_threads ON chat_turns(viewer, target, threadId, id);
+    CREATE TABLE IF NOT EXISTS chat_thread_settings (
+      firstId INTEGER PRIMARY KEY REFERENCES chat_turns(id) ON DELETE CASCADE,
+      title TEXT, pinned INTEGER DEFAULT 0, archivedAt INTEGER
+    );
     CREATE TABLE IF NOT EXISTS chat_pins (viewer TEXT, target TEXT, PRIMARY KEY(viewer, target));
   `);
   const threads = db.prepare(`
-    SELECT first.target, first.threadId, substr(first.message, 1, 48) AS title, last.id AS lastId,
+    SELECT first.target, first.threadId, coalesce(settings.title, substr(first.message, 1, 48)) AS title,
+           last.id AS lastId, last.at AS updatedAt, settings.pinned, settings.archivedAt,
            last.reply IS NULL AS unanswered, latest.unread
     FROM (SELECT min(id) AS start, max(id) AS end, max(unread) AS unread
           FROM chat_turns WHERE viewer = ? GROUP BY target, threadId) latest
     JOIN chat_turns first ON first.id = latest.start JOIN chat_turns last ON last.id = latest.end
+    LEFT JOIN chat_thread_settings settings ON settings.firstId = first.id
     ORDER BY last.id DESC`);
   const turns = db.prepare("SELECT id, at, message, reply FROM chat_turns WHERE viewer=? AND target=? AND threadId=? ORDER BY id");
   const recent = db.prepare("SELECT message, reply FROM chat_turns WHERE viewer=? AND target=? AND threadId=? AND reply IS NOT NULL ORDER BY id DESC LIMIT 12");
@@ -54,6 +64,7 @@ export function directoryChats(db: DatabaseSync): ChatHandler {
       for (const row of threads.all(viewer)) {
         const thread: DirectoryThread = {
           threadId: String(row.threadId), title: String(row.title), lastId: Number(row.lastId), unread: Boolean(row.unread),
+          updatedAt: Number(row.updatedAt), pinned: Boolean(row.pinned), archivedAt: Number(row.archivedAt) || undefined,
           status: working.has(Number(row.lastId)) ? "working" : row.unanswered ? "failed" : "done",
         };
         roster.get(String(row.target))?.threads.push(thread);
@@ -86,7 +97,21 @@ export function directoryChats(db: DatabaseSync): ChatHandler {
       changed();
       return json(res, 200, { ok: true });
     }
-    if (pending.has(key)) return json(res, 409, { error: "Agent is responding." });
+    if (pending.has(key) && input.action !== "rename" && input.action !== "pinThread") return json(res, 409, { error: "Agent is responding." });
+    if (input.action === "delete") {
+      db.prepare("DELETE FROM chat_turns WHERE viewer=? AND target=? AND threadId=?").run(...scope);
+      changed();
+      return json(res, 200, { ok: true });
+    }
+    if (input.action !== "send") {
+      const [column, value] = input.action === "rename" ? ["title", redactSecretsInText(input.title)]
+        : input.action === "pinThread" ? ["pinned", Number(input.pinned)] : ["archivedAt", input.archived ? Date.now() : null];
+      db.prepare(`INSERT INTO chat_thread_settings(firstId, ${column})
+        SELECT id, ? FROM chat_turns WHERE viewer=? AND target=? AND threadId=? ORDER BY id LIMIT 1
+        ON CONFLICT(firstId) DO UPDATE SET ${column}=excluded.${column}`).run(value, ...scope);
+      changed();
+      return json(res, 200, { ok: true });
+    }
     const peer = company.get(agent.id.slice("remote-".length));
     if (!peer || agent.online === false) return json(res, 503, { error: "Agent offline." });
     const history: ChatContext = [];

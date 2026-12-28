@@ -59,6 +59,9 @@ export interface DirectoryThread {
   threadId: string;
   title: string;
   lastId: number;
+  updatedAt: number;
+  pinned: boolean;
+  archivedAt?: number;
   unread: boolean;
   status: "working" | "failed" | "done";
 }

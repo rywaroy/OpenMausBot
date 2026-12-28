@@ -1,6 +1,6 @@
 import { localizedTaskTitle } from "@/lib/task-title";
 import { Archive, Check, ChevronDown, ChevronRight, Lock, Pencil, Pin, PinOff, SquarePen, UserRound, Users } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { cn } from "@/lib/cn";
 import { isPlaceId } from "@/lib/place-chat";
@@ -46,7 +46,7 @@ function privacyLabelOf(privacy: ChatHeadPrivacy): string | null {
 
 export const tabTitle = (tab: ThreadTab): string => (tab.draft ? t("task.newShort") : !tab.title || tab.title === UNTITLED ? t("task.untitledChat") : localizedTaskTitle(tab.title));
 
-function ThreadMark({ tab }: { tab: ThreadTab }) {
+function ThreadMark({ tab }: { tab: { working: boolean; pinned: boolean } }) {
   if (tab.working) return <span role="img" aria-label={t("chat.activity.working")} className="size-1.5 shrink-0 animate-pulse rounded-full bg-success motion-reduce:animate-none" />;
   if (tab.pinned) return <span className="flex"><Pin size={12} role="img" aria-label={t("task.pinned")} className="text-ink-tertiary" /></span>;
   return null;
@@ -125,9 +125,7 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
   const dispatch = useStoreDispatch();
   const [menuOpen, setMenuOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
-  const pill = useRef<HTMLDivElement>(null);
   const now = useSharedClock(30_000, menuOpen);
-  const { pointer, onPointerDown } = usePointerUse();
   // Over a network the idle sweep starts 5 s after load, and a chip tap before it reaches the panel froze while the
   // chunk came. The chip is the panel's main way in, so its chunk comes as soon as the chip shows.
   useEffect(() => preloadOverNetwork(BotSettingsDialog), []);
@@ -151,16 +149,7 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
   // 3rem) and grow into the room the name leaves, the conversation before "working"; tooltips keep both names.
   const details = (
     <>
-      <span dir="auto" title={bot.name} className="min-w-[3ch] max-w-[200px] truncate text-[14px] font-medium leading-5">{bot.name}</span>
-      {conversation && (
-        <>
-          <ChevronRight size={12} aria-hidden="true" className="shrink-0 text-ink-tertiary rtl:-scale-x-100" />
-          <span className="flex min-w-0 max-w-max grow-[999] basis-12">
-            <span data-chathead-conversation dir="auto" title={conversation} className="min-w-0 max-w-[180px] truncate text-[14px] font-medium leading-5 text-ink-secondary">{conversation}</span>
-          </span>
-        </>
-      )}
-      {working && <span data-chathead-working className="min-w-0 max-w-max grow basis-0 truncate text-[14px] leading-5 lowercase text-ink-secondary">· {working}</span>}
+      <ConversationTitle name={bot.name} conversation={conversation} working={working} />
       {memoryAlert && <MemoryLimitMark label={memoryAlert} />}
       {privacyLabel && (
         <span data-chathead-privacy={privacy?.kind} title={privacyLabel} className="flex shrink-0 text-ink-tertiary">
@@ -214,10 +203,9 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
     const task = tab.draft ? undefined : tasks.get(tab.threadId);
     const at = task ? threadRecency(task) : 0;
     return {
-      key: `thread:${tab.threadId}`, label: tabTitle(tab), title: tabTitle(tab), checked: selected,
-      value: at ? threadUpdatedLabel(at, now) : undefined,
-      trailing: selected ? <span className="flex items-center gap-2"><ThreadMark tab={tab} /><Check size={16} aria-hidden="true" /></span> : <ThreadMark tab={tab} />,
-      onSelect: () => { if (!selected) dispatch({ type: "switchTask", botId: bot.id, threadId: tab.threadId }); },
+      ...conversationItem(tab, tabTitle(tab), at, now, selected, () => {
+        if (!selected) dispatch({ type: "switchTask", botId: bot.id, threadId: tab.threadId });
+      }),
       rowIntent: readAheadIntent(bot.id, tab.threadId),
     };
   };
@@ -234,20 +222,66 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
     items.push(...folder.items);
   }
   const pinnable = canWrite && current && !current.draft && !bot.switchingTo && !isPlaceId(bot.id) ? current : undefined;
-  if (pinnable) {
-    items.push({ key: "pin-thread", separatorBefore: true, label: t(pinnable.pinned ? "chat.unpinThread" : "chat.pinThread"),
-      icon: pinnable.pinned ? <PinOff size={16} /> : <Pin size={16} />, onSelect: () => threadRowActions(bot.id, dispatch).onPin(pinnable, !pinnable.pinned) });
-  }
   const archivable = canWrite && current && !current.draft && current.closable && !bot.switchingTo ? current : undefined;
-  if (archivable) {
-    items.push({ key: "archive-thread", separatorBefore: !pinnable, label: t("task.archive"), icon: <Archive size={16} />, onSelect: () => archive(archivable.threadId) });
-  }
-  if (canWrite) {
-    items.push({ key: "new-thread", separatorBefore: !archivable && !pinnable, label: t("botPanel.conversations.new"), icon: <SquarePen size={16} />,
-      trailing: <ShortcutHint id="new-thread" />, onSelect: () => dispatch({ type: "newTask", botId: bot.id }) });
-  }
-  items.push({ key: "about", separatorBefore: true, label: t("chat.aboutBot", { name: bot.name }), chevron: true, onSelect: onToggle });
+  items.push(...conversationActions({
+    name: bot.name, onAbout: onToggle,
+    pinned: pinnable?.pinned, onPin: pinnable && (() => threadRowActions(bot.id, dispatch).onPin(pinnable, !pinnable.pinned)),
+    onArchive: archivable && (() => archive(archivable.threadId)),
+    onNew: canWrite ? () => dispatch({ type: "newTask", botId: bot.id }) : undefined,
+  }));
+  return <>
+    <ConversationPill {...{ face, open, onToggle, profileLabel, memoryAlert, nameField, items, menuOpen, setMenuOpen, details }}
+      panelId={BOT_PANEL_ID} triggerLabel={[t("chat.showConversations", { name: bot.name }), conversation, privacyLabel, memoryAlert, elsewhereLabel].filter(Boolean).join(", ")} />
+    {pencil}
+    {toastView}
+  </>;
+}
 
+export function ConversationTitle({ name, conversation, working }: { name: string; conversation?: string | null; working?: string | null }) {
+  return <>
+    <span dir="auto" title={name} className="min-w-[3ch] max-w-[200px] truncate text-[14px] font-medium leading-5">{name}</span>
+    {conversation && (
+      <>
+        <ChevronRight size={12} aria-hidden="true" className="shrink-0 text-ink-tertiary rtl:-scale-x-100" />
+        <span className="flex min-w-0 max-w-max grow-[999] basis-12">
+          <span data-chathead-conversation dir="auto" title={conversation} className="min-w-0 max-w-[180px] truncate text-[14px] font-medium leading-5 text-ink-secondary">{conversation}</span>
+        </span>
+      </>
+    )}
+    {working && <span data-chathead-working className="min-w-0 max-w-max grow basis-0 truncate text-[14px] leading-5 lowercase text-ink-secondary">· {working}</span>}
+  </>;
+}
+
+export function conversationItem(tab: { threadId: string; pinned: boolean; working: boolean }, title: string, at: number, now: number,
+  selected: boolean, onSelect: () => void): SidebarMenuItem {
+  return {
+    key: `thread:${tab.threadId}`, label: title, title, checked: selected, onSelect,
+    value: at ? threadUpdatedLabel(at, now) : undefined,
+    trailing: selected ? <span className="flex items-center gap-2"><ThreadMark tab={tab} /><Check size={16} aria-hidden="true" /></span> : <ThreadMark tab={tab} />,
+  };
+}
+
+export function conversationActions({ name, pinned, onPin, onArchive, onNew, onAbout, extra = [] }: {
+  name: string; pinned?: boolean; onPin?: () => void; onArchive?: () => void;
+  onNew?: () => void; onAbout: () => void; extra?: SidebarMenuItem[];
+}): SidebarMenuItem[] {
+  const items: SidebarMenuItem[] = [];
+  if (onPin) items.push({ key: "pin-thread", separatorBefore: true, label: t(pinned ? "chat.unpinThread" : "chat.pinThread"),
+    icon: pinned ? <PinOff size={16} /> : <Pin size={16} />, onSelect: onPin });
+  if (onArchive) items.push({ key: "archive-thread", separatorBefore: !onPin, label: t("task.archive"), icon: <Archive size={16} />, onSelect: onArchive });
+  items.push(...extra);
+  if (onNew) items.push({ key: "new-thread", separatorBefore: !items.length, label: t("botPanel.conversations.new"), icon: <SquarePen size={16} />,
+    trailing: <ShortcutHint id="new-thread" />, onSelect: onNew });
+  items.push({ key: "about", separatorBefore: true, label: t("chat.aboutBot", { name }), chevron: true, onSelect: onAbout });
+  return items;
+}
+
+export function ConversationPill({ face, open, onToggle, profileLabel, panelId, memoryAlert, nameField, items, menuOpen, setMenuOpen, details, triggerLabel }: {
+  face: ReactNode; open: boolean; onToggle: () => void; profileLabel: string; panelId?: string; memoryAlert?: string | null;
+  nameField?: ReactNode; items: SidebarMenuItem[]; menuOpen: boolean; setMenuOpen: (open: boolean) => void; details: ReactNode; triggerLabel: string;
+}) {
+  const pill = useRef<HTMLDivElement>(null);
+  const { pointer, onPointerDown } = usePointerUse();
   const onOpenChange = (next: boolean) => {
     setMenuOpen(next);
     if (next) requestAnimationFrame(() => landOnOpenThread(pill.current));
@@ -262,30 +296,26 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
   };
 
   return (
-    <>
-      <div ref={pill} data-chathead-pill data-tour="bot-pill" data-pointer-used={pointer ? "" : undefined} onPointerDown={onPointerDown} onKeyDown={intoMenu}
-        className={cn("flex h-[39px] touch:h-10 min-w-[calc(77px+3ch)] max-w-full items-center rounded-full text-[14px] [&>div]:flex [&>div]:min-w-0", ELEVATED_FLOAT, menuOpen ? ELEVATED_OPEN : ELEVATED_TINT)}>
-        {/* Two buttons in one pill: the face opens the bot panel, the rest of the pill opens its conversations. The guided
-            tour's "open its panel" step lights the whole pill, face included, rather than the menu button alone. */}
-        <button type="button" data-chathead-avatar onClick={onToggle} title={memoryAlert ?? t("chat.openBotPanel")} aria-label={[profileLabel, memoryAlert].filter(Boolean).join(", ")}
-          aria-expanded={open} aria-controls={open ? BOT_PANEL_ID : undefined}
-          className={cn("m-[3.5px] touch:m-0 touch:size-10 touch:items-center touch:justify-center", DISC, "hover:bg-ink/[0.13] focus-visible:outline-2 focus-visible:outline-focus aria-expanded:bg-ink/[0.13]")}>
-          {face}
-        </button>
-        {nameField || (
-          <SidebarPopoverMenu items={items} ariaLabel={t("botPanel.conversations.title")} triggerTitle={memoryAlert ?? undefined} onOpenChange={onOpenChange}
-            triggerLabel={[t("chat.showConversations", { name: bot.name }), conversation, privacyLabel, memoryAlert, elsewhereLabel].filter(Boolean).join(", ")}
-            triggerClassName="flex h-[39px] touch:h-10 min-w-0 max-w-full items-center gap-2 rounded-e-full ps-1 pe-3 max-md:gap-1 max-md:pe-2 text-ink/85 hover:text-ink focus-visible:-outline-offset-2"
-            renderTrigger={({ open: shown }) => (
-              <>
-                {details}
-                <ChevronDown size={14} aria-hidden="true" className={cn("shrink-0 text-ink-secondary transition-[rotate] duration-[120ms] ease-out motion-reduce:transition-none", shown && "rotate-180")} />
-              </>
-            )} />
-        )}
-      </div>
-      {pencil}
-      {toastView}
-    </>
+    <div ref={pill} data-chathead-pill data-tour="bot-pill" data-pointer-used={pointer ? "" : undefined} onPointerDown={onPointerDown} onKeyDown={intoMenu}
+      className={cn("flex h-[39px] touch:h-10 min-w-[calc(77px+3ch)] max-w-full items-center rounded-full text-[14px] [&>div]:flex [&>div]:min-w-0", ELEVATED_FLOAT, menuOpen ? ELEVATED_OPEN : ELEVATED_TINT)}>
+      {/* Two buttons in one pill: the face opens the bot panel, the rest of the pill opens its conversations. The guided
+          tour's "open its panel" step lights the whole pill, face included, rather than the menu button alone. */}
+      <button type="button" data-chathead-avatar onClick={onToggle} title={memoryAlert ?? t("chat.openBotPanel")} aria-label={[profileLabel, memoryAlert].filter(Boolean).join(", ")}
+        aria-expanded={open} aria-controls={open ? panelId : undefined}
+        className={cn("m-[3.5px] touch:m-0 touch:size-10 touch:items-center touch:justify-center", DISC, "hover:bg-ink/[0.13] focus-visible:outline-2 focus-visible:outline-focus aria-expanded:bg-ink/[0.13]")}>
+        {face}
+      </button>
+      {nameField || (
+        <SidebarPopoverMenu items={items} ariaLabel={t("botPanel.conversations.title")} triggerTitle={memoryAlert ?? undefined} onOpenChange={onOpenChange}
+          triggerLabel={triggerLabel}
+          triggerClassName="flex h-[39px] touch:h-10 min-w-0 max-w-full items-center gap-2 rounded-e-full ps-1 pe-3 max-md:gap-1 max-md:pe-2 text-ink/85 hover:text-ink focus-visible:-outline-offset-2"
+          renderTrigger={({ open: shown }) => (
+            <>
+              {details}
+              <ChevronDown size={14} aria-hidden="true" className={cn("shrink-0 text-ink-secondary transition-[rotate] duration-[120ms] ease-out motion-reduce:transition-none", shown && "rotate-180")} />
+            </>
+          )} />
+      )}
+    </div>
   );
 }

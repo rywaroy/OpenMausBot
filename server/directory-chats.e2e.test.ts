@@ -88,7 +88,8 @@ it("chats with a saved agent directly and keeps follow-ups in the selected threa
   expect(await list()).toMatchObject([{ id: target, name: "Guide", threads: [] }]);
   await ask(first, "FIRST-QUESTION", "BLUE-ANSWER");
   await ask(first, "FOLLOW-UP", "REMEMBERED");
-  await ask(randomUUID(), "FOLLOW-UP", "NEW-THREAD");
+  const other = randomUUID();
+  await ask(other, "FOLLOW-UP", "NEW-THREAD");
   const [agent] = await list();
   expect(agent.threads).toHaveLength(2);
   expect(agent.threads[1]).toMatchObject({ threadId: first, unread: true });
@@ -105,4 +106,19 @@ it("chats with a saved agent directly and keeps follow-ups in the selected threa
   await post({ action: "pin", target: editor, pinned: true });
   expect((await list())[0]).toMatchObject({ id: editor, pinned: true, threads: [] });
   expect(await (await fetch(chats + "?" + new URLSearchParams({ target: editor, threadId: first }))).json()).toEqual([]);
+  await post({ action: "rename", threadId: first, title: "Travel" });
+  await post({ action: "pinThread", threadId: first, pinned: true });
+  await post({ action: "archive", threadId: first, archived: true });
+  const guide = async () => (await list()).find(item => item.id === target)!;
+  expect((await guide()).threads.find(t => t.threadId === first)).toMatchObject({
+    title: "Travel", pinned: true, archivedAt: expect.any(Number), updatedAt: expect.any(Number),
+  });
+  await post({ action: "archive", threadId: first, archived: false });
+  expect((await guide()).threads.find(t => t.threadId === first)?.archivedAt).toBeUndefined();
+  await post({ action: "delete", threadId: first });
+  expect(await history(first)).toEqual([]);
+  expect((await guide()).threads.map(t => t.threadId)).toEqual([other]);
+  expect((await history(other))[0].reply).toBe("NEW-THREAD");
+  await post({ action: "delete", threadId: other });
+  expect((await guide()).threads).toEqual([]);
 }, hostTimeout(60000));
