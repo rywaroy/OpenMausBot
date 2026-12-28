@@ -4,6 +4,7 @@ import { t } from "@/lib/i18n";
 import { reloadWorkspace } from "@/lib/session";
 import { api } from "@/state/api";
 import { useSessionState } from "./SidebarProfileMenu";
+import { EnterpriseAdmin } from "./EnterpriseAdmin";
 import { WorkspaceAccountSettings } from "./WorkspaceAccountSettings";
 
 export function WorkspaceSwitcher({ compact }: { compact: boolean }) {
@@ -39,6 +40,7 @@ export function WorkspaceSwitcher({ compact }: { compact: boolean }) {
       onClick={() => { setOpen(true); dialog.current!.showModal(); }}>
       <Laptop size={17} />{!compact && <>{t("enterprise.localWorkspace")}<ChevronDown className="ml-auto" size={15} /></>}
     </button>
+    <EnterpriseAdmin compact={compact} row={row} />
     <dialog ref={dialog} aria-label={t("enterprise.localWorkspace")} onClose={() => setOpen(false)}
       className="m-auto max-h-[85dvh] w-[min(440px,92vw)] space-y-4 overflow-auto rounded-2xl border border-hairline bg-panel p-5 text-ink shadow-2xl backdrop:bg-black/40">
       <div className="flex items-center gap-2">

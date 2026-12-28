@@ -150,7 +150,7 @@ export function createPeerExchange(dir: string) {
     const people = contacts.filter(m => !url.searchParams.has("active") || peers.has(m.email)).map(contact);
     return json(res, 200, { self: email, people, items } satisfies Mailbox);
   };
-  return { route, entries, disconnect(email: string) {
+  return { route, entries, online, disconnect(email: string) {
     lastSeen.delete(email);
     grants.delete(email);
   } };

@@ -1,4 +1,11 @@
 services:
+  directory:
+    environment:
+      OMB_CONTROL_DIR: /control
+      OMB_ENTERPRISE_ADMINS: ${OMB_ENTERPRISE_ADMINS:-}
+      OMB_SERVICE_PUBLIC_URL: ${OMB_SERVICE_PUBLIC_URL}
+    volumes:
+      - control:/control
   workspaces:
     build:
       context: ../..
@@ -17,6 +24,7 @@ services:
       OMB_PORT: 28630
       OMB_BIND_ADDRESS: 0.0.0.0
       OMB_SERVICE_PUBLIC_URL: ${OMB_SERVICE_PUBLIC_URL:?Set the management URL}
+      OMB_CONTROL_DIR: ${OMB_ENTERPRISE_ADMINS:+/control}
       OMB_SERVICE_KEYS: /run/secrets/services.json
       OMB_WORKSPACES_DIR: /workspaces
       OMB_WORKSPACE_CONFIG: /config/client.json
@@ -24,6 +32,9 @@ services:
       OMB_DIRECTORY_INTERNAL: http://directory:8799
       OMB_STATIC_DIR: /app/dist
     volumes:
-      - ${OMB_SERVICE_KEYS:?Set the service key file}:/run/secrets/services.json:ro
+      - control:/control:ro
+      - ${OMB_SERVICE_KEYS:-./empty-services.json}:/run/secrets/services.json:ro
       - ${OMB_SERVICE_CONFIG:?Set the configuration folder}:/config:ro
       - ${OMB_SERVICE_DATA:?Set the workspaces folder}:/workspaces
+volumes:
+  control:

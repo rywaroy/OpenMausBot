@@ -13,9 +13,10 @@ services:
       OMB_SIGNIN_SMTP_URL: ${OMB_SIGNIN_SMTP_URL:-}
       OMB_SIGNIN_SMTP_FROM: ${OMB_SIGNIN_SMTP_FROM:-}
       OMB_EMBEDDING_DIR: /model
+      OMB_DIRECTORY_SEED: /run/secrets/members.json
     volumes:
       - data:/data
-      - ${OMB_DIRECTORY_MEMBERS:-./members.json}:/data/company-people.json:ro
+      - ${OMB_DIRECTORY_MEMBERS:-./members.json}:/run/secrets/members.json:ro
       - ${OMB_EMBEDDING_DIR:-./model}:/model:ro
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8799/api/health').then(r=>process.exit(r.ok?0:1))"]

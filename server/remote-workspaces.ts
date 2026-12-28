@@ -31,6 +31,17 @@ export function remoteWorkspaces(dir: string, cookieName: string) {
       headers: { origin: previous.place.url, cookie: previous.cookie },
     }).catch(() => console.warn("Remote workspace was offline at sign out."));
   }
+  async function admin(req: IncomingMessage, res: ServerResponse) {
+    const account = link();
+    if (!account || selection(req)) return json(res, 403, { error: "forbidden" });
+    const response = await fetch(account.origin + "/api/company/admin", {
+      method: req.method, redirect: "error", signal: AbortSignal.timeout(10000),
+      headers: { origin: account.origin, cookie: account.cookie, "content-type": "application/json" },
+      body: req.method === "POST" ? JSON.stringify(await readBody(req, 65536)) : undefined,
+    });
+    res.setHeader("Cache-Control", "no-store");
+    return json(res, response.status, await response.json());
+  }
   async function places(req: IncomingMessage, res: ServerResponse) {
     const account = link();
     const selected = current(req)?.place;
@@ -47,8 +58,8 @@ export function remoteWorkspaces(dir: string, cookieName: string) {
     });
     if (!response.ok) return json(res, response.status, { error: "management" });
     if (!input) {
-      const { entries } = z.object({ entries: managedPlace.array() }).parse(await response.json());
-      return json(res, 200, { entries, selected, email: account.email });
+      const { entries, admin } = z.object({ entries: managedPlace.array(), admin: z.boolean().optional() }).parse(await response.json());
+      return json(res, 200, { entries, selected, email: account.email, admin });
     }
     const { ticket, ...place } = managedPlace.extend({ ticket: z.string().uuid() }).parse(await response.json());
     const claim = await fetch(place.url + "/api/workspace/claim", {
@@ -63,5 +74,5 @@ export function remoteWorkspaces(dir: string, cookieName: string) {
     res.setHeader("set-cookie", serializeSessionCookie(cookieName, id, { secure: false, maxAgeSeconds: 86400 }));
     json(res, 200, { ok: true });
   }
-  return { places, current, selection, leave };
+  return { places, admin, current, selection, leave };
 }

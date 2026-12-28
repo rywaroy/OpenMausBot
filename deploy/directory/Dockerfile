@@ -15,7 +15,7 @@ WORKDIR /app
 COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/package.json ./
 COPY --from=build /app/out ./
-RUN mkdir /data && chown node:node /data
+RUN mkdir /data /control && chown node:node /data /control
 ENV OMB_BIND_ADDRESS=0.0.0.0
 USER node
 CMD ["node", "directory-server.js"]

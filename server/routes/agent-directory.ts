@@ -177,5 +177,5 @@ export function agentDirectory(deps: {
       return json(res, 502, { error: "Agent could not answer." });
     }
   };
-  return { route, local };
+  return { route, local, disconnect: relay.disconnect };
 }

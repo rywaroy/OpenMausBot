@@ -1,14 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { member } from "../shared/company-directory.ts";
+import { enterpriseDirectory } from "./enterprise-admin.ts";
 import { agentDirectory } from "./routes/agent-directory.ts";
 import { createPeerExchange } from "./peer-exchange.ts";
 import { companyOrigin } from "./workspace-link.ts";
 import { SessionRegistry, cookieMaxAgeSeconds } from "./sessions.ts";
-import { correctPassword, passwordRecord, passwordRequest } from "./directory-password.ts";
+import { correctPassword, passwordRequest } from "./directory-password.ts";
 import { parseCookies, requestSource, serializeSessionCookie, sessionCookieName } from "./request-auth.ts";
 import { loadEnvironmentId } from "./environment.ts";
 import { createEmailSignIn } from "./account-signin.ts";
@@ -22,31 +22,15 @@ const port = Number(process.env.OMB_PORT ?? 8799);
 const origin = companyOrigin.parse(process.env.OMB_PUBLIC_URL);
 const emailEnabled = Boolean(process.env.OMB_SIGNIN_SMTP_URL?.trim());
 mkdirSync(dataDir, { recursive: true });
-const roster = member.extend({
-  login: passwordRecord.optional(),
-  management: z.object({ url: companyOrigin, admins: z.array(z.string().email().toLowerCase()), keyHash: z.string().length(64) }).optional(),
-  email: z.string().email().toLowerCase(), name: z.string().trim().min(1),
-  employeeId: z.string().trim().min(1).optional(), department: z.string().trim().min(1).optional(),
-}).array().min(1).parse(JSON.parse(readFileSync(join(dataDir, "company-people.json"), "utf8")));
-const logins = new Map<string, typeof roster[number]>();
-for (const member of roster) {
-  if (!member.login) continue;
-  if (logins.has(member.login.username)) throw Error("Duplicate workspace username.");
-  logins.set(member.login.username, member);
-}
-if (!emailEnabled && !logins.size) throw Error("Configure directory accounts or SMTP.");
-const members = roster.map(m => m.email);
-if (new Set(members).size !== members.length) throw Error("Duplicate directory member.");
+const enterprise = enterpriseDirectory(dataDir);
 const sessions = new SessionRegistry({
-  file: join(dataDir, "sessions.json"), emailScopes: email => members.includes(email) ? ["client"] : null,
+  file: join(dataDir, "sessions.json"), emailScopes: email => enterprise.current(email) ? ["client"] : null,
 });
 sessions.revalidateEmailSessions();
 const tickets = new Map<string, { target: string; actor: string; session: string }>();
-const managedBy = (actor: string) => roster.flatMap(row => row.management?.admins.includes(actor)
-  ? [{ email: row.email, name: row.name, url: row.management.url }] : []);
 const cookieName = sessionCookieName(port, loadEnvironmentId(dataDir));
 const signIn = emailEnabled ? {
-  emailSignIn: createEmailSignIn({ allow: { admins: [], members } }), sessions, cookieName,
+  emailSignIn: createEmailSignIn({ allow: () => ({ admins: [], members: enterprise.members() }) }), sessions, cookieName,
   cloudHome: false, environment: () => ({}), target: () => new URL(origin).host, extensionOrigins: () => new Set<string>(),
 } : undefined;
 const peers = createPeerExchange(dataDir);
@@ -64,7 +48,7 @@ const server = createServer(async (req, res) => {
     if (req.headers.origin !== origin) return json(res, 403, { error: "Invalid directory origin." });
     if (method === "POST" && path === "/api/auth/service") {
       const { email, key } = z.object({ email: z.string().email(), key: z.string() }).parse(await readBody(req, 4096));
-      const user = roster.find(row => row.email === email);
+      const user = enterprise.current(email);
       if (!user?.management || createHash("sha256").update(key).digest("hex") !== user.management.keyHash) {
         return json(res, 403, { error: "service" });
       }
@@ -80,8 +64,8 @@ const server = createServer(async (req, res) => {
       const input = parsed.data;
       const source = requestSource(req);
       if (!sessions.attemptAllowed(source).ok) return json(res, 429, { error: "wait" });
-      const user = logins.get(input.username);
-      if (!await correctPassword(input.password, user?.login) || !user) {
+      const user = enterprise.login(input.username);
+      if (!await correctPassword(input.password, user?.login) || !user || user !== enterprise.login(input.username)) {
         sessions.noteFailure(source);
         return json(res, 401, { error: "credentials" });
       }
@@ -92,22 +76,39 @@ const server = createServer(async (req, res) => {
           secure: origin.startsWith("https:"), maxAgeSeconds: cookieMaxAgeSeconds(issued.session),
         }));
       }
-      return json(res, 200, { email: user.email, name: user.name, managed: managedBy(user.email) });
+      return json(res, 200, { email: user.email, name: user.name, managed: enterprise.managedBy(user.email) });
     }
     if (signIn && (path === EMAIL_START_PATH || path === EMAIL_VERIFY_PATH)) {
       if (await emailSignInRoute(signIn, req, res, path, method)) return;
     }
     const cookie = parseCookies(req.headers.cookie).get(cookieName);
     const session = sessions.authenticate(cookie, "company");
-    if (!session?.companyLink || !session.email || !members.includes(session.email)) return json(res, 401, { error: "Sign in required." });
+    if (!session?.companyLink || !session.email || !enterprise.current(session.email)) return json(res, 401, { error: "Sign in required." });
+    if (path === "/api/company/admin") {
+      const actor = session.email;
+      if (!enterprise.canAdmin(actor)) return json(res, 403, { error: "forbidden" });
+      res.setHeader("Cache-Control", "no-store");
+      if (method === "GET") return json(res, 200, enterprise.state(actor, peers.online));
+      if (method !== "POST") return json(res, 405, { error: "method" });
+      const result = await enterprise.change(actor, await readBody(req, 65536), address => {
+        for (const entry of sessions.list()) {
+          if (entry.email !== address) continue;
+          directory.disconnect(entry.id);
+          sessions.revoke(entry.id);
+        }
+        peers.disconnect(address);
+      });
+      if (result.error) return json(res, 409, result);
+      return json(res, 200, { ...enterprise.state(actor, peers.online), ...result });
+    }
     if (path === "/api/company/management") {
-      const entries = managedBy(session.email);
-      if (method === "GET") return json(res, 200, { entries });
+      const entries = enterprise.managedBy(session.email);
+      if (method === "GET") return json(res, 200, { entries, admin: enterprise.canAdmin(session.email) });
       if (method !== "POST") return json(res, 405, { error: "method" });
       const body = z.union([z.object({ ticket: z.string().uuid() }), z.object({ target: z.string().email() })]).parse(await readBody(req, 4096));
       if ("ticket" in body) {
         const grant = tickets.get(body.ticket);
-        if (!grant || grant.target !== session.email || !sessions.isLive(grant.session)) return json(res, 403, { error: "grant" });
+        if (!grant || grant.target !== session.email || !sessions.isLive(grant.session) || !enterprise.managedBy(grant.actor).some(m => m.email === grant.target)) return json(res, 403, { error: "grant" });
         tickets.delete(body.ticket);
         return json(res, 200, { actor: grant.actor });
       }

@@ -9,6 +9,7 @@ import { createServer as probe, type AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
+import { hostedWorkspace } from "../shared/enterprise.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { passwordRequest } from "./directory-password.ts";
 import { json, readBody } from "./harness/http.ts";
@@ -27,9 +28,12 @@ const port = Number(process.env.OMB_PORT || 28610);
 const base = mode === "service" && process.env.OMB_SERVICE_PUBLIC_URL
   ? companyOrigin.parse(process.env.OMB_SERVICE_PUBLIC_URL) : "http://127.0.0.1:" + port;
 const host = new URL(base).host;
-const keys = mode === "service" && process.env.OMB_SERVICE_KEYS
+const control = mode === "service" && process.env.OMB_CONTROL_DIR ? join(process.env.OMB_CONTROL_DIR, "workspaces.json") : undefined;
+const generations = new Map<string, string>();
+const openRequests = new Map<{ destroy(): unknown }, string>();
+const keys = mode === "service" && !control && process.env.OMB_SERVICE_KEYS
   ? z.record(z.string().email(), z.string().min(32)).parse(JSON.parse(readFileSync(process.env.OMB_SERVICE_KEYS, "utf8"))) : {};
-const serviceAccounts = mode === "service"
+const serviceAccounts = control ? new Set<string>() : mode === "service"
   ? new Set(workspaceIdentity.shape.email.array().min(1).parse(process.env.OMB_SERVICE_ACCOUNTS?.split(",").map(s => s.trim()) ?? Object.keys(keys)))
   : undefined;
 const browserCookie = "omb_client_" + mode + "_" + port;
@@ -49,7 +53,7 @@ if (!local) for (const entry of readdirSync(root, { withFileTypes: true })) {
   const file = join(dir, "company-account.json");
   if (!entry.isDirectory() || !existsSync(file)) continue;
   const identity = workspaceIdentity.parse(JSON.parse(readFileSync(file, "utf8")));
-  if (identity.origin !== origin || (serviceAccounts && !serviceAccounts.has(identity.email))) continue;
+  if (identity.origin !== origin || (!control && serviceAccounts && !serviceAccounts.has(identity.email))) continue;
   const key = keyFor(identity.email);
   if (directories.has(key)) throw Error("Duplicate local workspace binding: " + dir);
   directories.set(key, dir);
@@ -73,8 +77,7 @@ if (local && !existsSync(localDir)) {
   mkdirSync(localDir, { recursive: true });
   if (process.env.OMB_WORKSPACE_CONFIG) copyFileSync(process.env.OMB_WORKSPACE_CONFIG, join(localDir, "config.json"));
 }
-for (const [email, key] of Object.entries(keys)) {
-  if (!serviceAccounts?.has(email)) continue;
+async function provision(email: string, key: string) {
   const dir = ensureDir(email);
   const file = join(dir, "company-link.json");
   if (existsSync(file)) {
@@ -82,7 +85,7 @@ for (const [email, key] of Object.entries(keys)) {
     const check = await fetch(directoryEndpoint(origin) + "/api/company/exchanges?directory", {
       headers: { origin, cookie }, redirect: "error", signal: AbortSignal.timeout(8000),
     });
-    if (check.ok && z.object({ self: z.string() }).parse(await check.json()).self === email) continue;
+    if (check.ok && z.object({ self: z.string() }).parse(await check.json()).self === email) return;
   }
   const response = await fetch(directoryEndpoint(origin) + "/api/auth/service", {
     method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ email, key }),
@@ -91,6 +94,53 @@ for (const [email, key] of Object.entries(keys)) {
   if (!response.ok) throw Error("Service registration failed for " + email);
   const cookie = response.headers.getSetCookie()[0]!.split(";")[0]!;
   writeFileAtomic(file, JSON.stringify({ origin, email, people: true, cookie }), { mode: 0o600 });
+}
+
+for (const [email, key] of Object.entries(keys)) {
+  if (serviceAccounts?.has(email)) await provision(email, key);
+}
+
+let synchronizing: Promise<void> | undefined;
+function synchronize() {
+  if (!control) return;
+  synchronizing ??= applyConfiguration(control).finally(() => { synchronizing = undefined; });
+  return synchronizing;
+}
+
+async function applyConfiguration(file: string) {
+  const desired = hostedWorkspace.array().parse(JSON.parse(readFileSync(file, "utf8")));
+  for (const email of serviceAccounts!) {
+    const key = keyFor(email);
+    const next = desired.find(row => row.email === email);
+    const connected = existsSync(join(directories.get(key)!, "company-link.json"));
+    if (next && connected && next.generation === generations.get(key)) continue;
+    generations.delete(key);
+    for (const [connection, workspace] of openRequests) if (workspace === key) connection.destroy();
+    if (next && connected) continue;
+    serviceAccounts!.delete(email);
+    const ready = workers.get(key);
+    if (ready) {
+      const { child } = await ready;
+      const stopped = once(child, "exit");
+      child.kill("SIGTERM");
+      await stopped;
+    }
+  }
+  for (const row of desired) {
+    const key = keyFor(row.email);
+    if (!workers.has(key)) {
+      try {
+        await provision(row.email, row.key);
+        if (!server.listening) return;
+        await worker(key, ensureDir(row.email));
+      } catch (error) {
+        console.warn("Could not start workspace", row.email, error instanceof Error ? error.name : "unknown");
+        continue;
+      }
+    }
+    serviceAccounts!.add(row.email);
+    generations.set(key, row.generation);
+  }
 }
 
 async function localPort() {
@@ -128,7 +178,7 @@ async function boot(key: string, dir: string): Promise<Worker> {
     workers.delete(key);
   });
   const { cookieName, ownerToken } = await reply(child);
-  if (mode === "service") child.once("exit", () => {
+  if (mode === "service" && !control) child.once("exit", () => {
     if (server.listening) void worker(key, dir).catch(() => console.warn("Failed to restart service workspace", dir));
   });
   return { child, cookieName, ownerToken, port: app };
@@ -153,6 +203,7 @@ async function login(req: IncomingMessage, res: ServerResponse) {
   if (req.headers.origin !== base || !req.headers["content-type"]?.startsWith("application/json")) {
     return json(res, 403, { error: "origin" });
   }
+  await synchronize();
   const claim = req.url === "/api/workspace/claim";
   const body = await readBody(req, 4096);
   const input = passwordRequest.extend({ target: z.string().email().optional() }).safeParse(body);
@@ -221,6 +272,8 @@ async function login(req: IncomingMessage, res: ServerResponse) {
 const issuing = new Set<string>();
 async function issue(res: ServerResponse, claim: WorkspaceClaim) {
   const key = keyFor(claim.email);
+  const generation = generations.get(key);
+  if (control && !generation) return json(res, 403, { error: "inactive" });
   if (issuing.has(key)) return json(res, 409, { error: "busy" });
   issuing.add(key);
   try {
@@ -230,7 +283,7 @@ async function issue(res: ServerResponse, claim: WorkspaceClaim) {
       if (mode === "shared" && child.exitCode === null && !child.signalCode) await releaseDesktop(child);
       throw error;
     });
-    const value = key + "." + ticket.token;
+    const value = key + "." + (generation ? generation + "." : "") + ticket.token;
     if (mode === "shared") {
       desktopSession = digest(value);
       writeFileAtomic(desktopFile, desktopSession, { mode: 0o600 });
@@ -262,7 +315,9 @@ async function upstream(req: IncomingMessage) {
   }
   const value = parseCookies(req.headers.cookie).get(browserCookie);
   if (!value) return;
-  const [key, token] = value.split(".");
+  const [key, credential, managedToken] = value.split(".");
+  if (control && (!generations.has(key) || credential !== generations.get(key))) return;
+  const token = control ? managedToken : credential;
   if (mode === "shared" && (desktopSession !== digest(value) || (signingIn && !workers.has(key)))) return;
   const dir = directories.get(key);
   if (!dir || !token) return;
@@ -282,11 +337,11 @@ const server = createServer(async (req, res) => {
   try {
     const path = new URL(req.url!, "http://" + host).pathname;
     if (req.method === "GET" && path === "/api/workspace/mode") return json(res, 200, { mode, selected: remote?.current(req)?.place });
-    if (remote && path === "/api/workspace/places") {
+    if (remote && (path === "/api/workspace/places" || path === "/api/workspace/admin")) {
       if (req.method !== "GET" && (req.method !== "POST" || req.headers.origin !== base || !req.headers["content-type"]?.startsWith("application/json"))) {
         return json(res, 403, { error: "origin" });
       }
-      return await remote.places(req, res);
+      return path === "/api/workspace/admin" ? await remote.admin(req, res) : await remote.places(req, res);
     }
     if (!local && req.method === "POST" && (path === "/api/workspace/login" || path === "/api/workspace/claim")) return await login(req, res);
     if (req.method === "GET" && !path.startsWith("/api/") && serveStatic(res, path, staticDir, req)) return;
@@ -296,6 +351,10 @@ const server = createServer(async (req, res) => {
       return json(res, 401, { code: "workspace_offline", error: "Workspace changed. Reload." });
     }
     if (!route) return json(res, 401, { error: "Sign in required.", code: "workspace_login", workspaceMode: mode });
+    if (control) {
+      openRequests.set(res, route.key);
+      res.once("close", () => openRequests.delete(res));
+    }
     const unavailable = () => {
       if (remote && route.key === "remote" && path === "/api/auth/session") {
         remote.leave(res);
@@ -314,8 +373,9 @@ const server = createServer(async (req, res) => {
         if (route.key === "remote" && path === "/api/auth/logout") remote.leave(res);
       } else if (cookies) {
         const prefix = route.target!.cookieName + "=";
+        const generation = control ? generations.get(route.key) + "." : "";
         response.headers["set-cookie"] = cookies.filter(c => c.startsWith(prefix))
-          .map(c => browserCookie + "=" + route.key + "." + c.slice(prefix.length));
+          .map(c => browserCookie + "=" + route.key + "." + generation + c.slice(prefix.length));
       }
       if (mode === "shared" && path === "/api/auth/session" && response.statusCode === 401 && !releasing) {
         void releaseDesktop(route.target!.child);
@@ -345,6 +405,10 @@ server.on("upgrade", async (req, socket, head) => {
   if (!allowed(req)) return socket.destroy();
   const route = await upstream(req).catch(() => undefined);
   if (!route) return socket.destroy();
+  if (control) {
+    openRequests.set(socket, route.key);
+    socket.once("close", () => openRequests.delete(socket));
+  }
   const proxy = route.send(route.options);
   proxy.on("upgrade", (response, remote, rest) => {
     const lines = ["HTTP/1.1 101 Switching Protocols"];
@@ -367,6 +431,12 @@ server.listen(port, mode === "service" ? process.env.OMB_BIND_ADDRESS ?? "127.0.
   console.log("OpenMausBot client", base, mode);
   if (local) return void worker("local", localDir);
   if (mode === "shared") return;
+  if (control) {
+    const refresh = () => void synchronize()?.catch(error => console.warn("Workspace update failed:", error.message));
+    refresh();
+    setInterval(refresh, 1000).unref();
+    return;
+  }
   for (const [key, dir] of directories) {
     if (existsSync(join(dir, "company-link.json"))) void worker(key, dir).catch(() => console.warn("Failed to resume workspace", dir));
   }
