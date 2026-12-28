@@ -4,7 +4,7 @@ import { z } from "zod";
 import { agentReply, type AgentReply, type ChatContext, type DirectoryEntry } from "../shared/company-directory.ts";
 import { capabilityCatalog, fingerprint, withTools, type CatalogHost } from "./capability-sharing.ts";
 import { emptyLookupResult } from "./directory-turn.ts";
-import { redactSecretsInText } from "./redact.ts";
+import { redactSecretsInPrefix, redactSecretsInText } from "../shared/redact.ts";
 import type { BotRecord } from "./store.ts";
 import type { SideJobText } from "./side-jobs.ts";
 
@@ -42,6 +42,29 @@ function decision(text: string): z.infer<typeof action> {
   throw new Error("Incomplete agent decision.");
 }
 
+function verifiedExcerpt(part: string, records: string[]) {
+  return part.length > 0 && part.length <= 1200 && records.some(record => record.includes(part));
+}
+
+export function previewAgentDecision(raw: string, records: string[]) {
+  const text = raw.trimStart().replace(/^`{3}(?:json)?\s*(?=\{)/i, "");
+  if (!text.startsWith("{")) return text.startsWith("`") ? "" : text;
+  const answer = /^\{\s*"action"\s*:\s*"answer"\s*,\s*"answer"\s*:\s*/.exec(text);
+  const quote = /^\{\s*"action"\s*:\s*"quote"\s*,\s*"excerpts"\s*:\s*\[\s*/.exec(text);
+  if (!answer && !quote) return "";
+  // A chunk can end inside a JSON escape. Decode only complete characters of the current string.
+  const value = /"((?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*)("?)(?:\s*,\s*)?/y;
+  value.lastIndex = (answer ?? quote)![0].length;
+  const parts: string[] = [];
+  for (let match; (match = value.exec(text));) {
+    const part: string = JSON.parse('"' + match[1] + '"');
+    if (answer) return part;
+    if (verifiedExcerpt(part, records)) parts.push(part);
+    if (!match[2]) break;
+  }
+  return parts.join("\n");
+}
+
 export function resolveAgentDecision(text: string, sources: Iterable<string>, botId: string) {
   const next = decision(text);
   if (next.action !== "answer" && next.action !== "quote" && next.action !== "no_match") return next;
@@ -49,8 +72,7 @@ export function resolveAgentDecision(text: string, sources: Iterable<string>, bo
   if (next.action === "no_match") {
     return { action: "reply" as const, result: { reply: records.length ? emptyLookupResult : "No source evidence supplied. Report this item as unverified." } };
   }
-  const verified = next.excerpts?.filter(part => part.length > 0 && part.length <= 1200 &&
-    records.some(record => record.includes(part)));
+  const verified = next.excerpts?.filter(part => verifiedExcerpt(part, records));
   const excerpts = verified?.slice(0, 5);
   let result: AgentReply;
   if (next.action === "quote") {
@@ -83,6 +105,7 @@ export function agentExecution(host: CatalogHost) {
 
   async function run(bot: BotRecord, writer: SideJobText, message: string, evidence: string, bindings: Binding[], signal: AbortSignal, active: () => boolean,
     help: {
+      onText?: (delta: string) => void;
       identity?: CallIdentity; history?: ChatContext; readFirst?: string; direct: boolean; canAsk: boolean; known: DirectoryEntry[];
       find(query: string): Promise<DirectoryEntry[]>;
       ask(id: string, question: string): Promise<AgentReply>;
@@ -167,7 +190,16 @@ export function agentExecution(host: CatalogHost) {
       signal.throwIfAborted();
       const results = "\nResults: " + JSON.stringify(history);
       const final = step === 7 ? "\nFinal step. Answer now with the evidence available and any unresolved parts." : "";
-      const reply = (await writer.generateText(prompt + results + final, { signal, timeoutMs: 120000, finalTextOnly: true })).trim();
+      let raw = "", sent = "";
+      const onText = help.onText && ((delta: string) => {
+        raw += delta;
+        const visible = redactSecretsInPrefix(previewAgentDecision(raw, [...sources]), bot.id);
+        if (visible.length > sent.length && visible.startsWith(sent) && active()) {
+          help.onText!(visible.slice(sent.length));
+          sent = visible;
+        }
+      });
+      const reply = (await writer.generateText(prompt + results + final, { signal, timeoutMs: 120000, finalTextOnly: true, onText })).trim();
       const next = resolveAgentDecision(reply, sources, bot.id);
       if (next.action === "reply") return { ...next.result, readback };
       signal.throwIfAborted();

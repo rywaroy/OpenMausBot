@@ -8,6 +8,7 @@ import { publishedAlias } from "../directory-turn.ts";
 import { searchDirectory } from "../company-directory.ts";
 import { directoryLink, type WorkspaceLink } from "../workspace-link.ts";
 import { batchQuery, directoryIndex } from "../directory-sync.ts";
+import { openSseHeartbeat } from "../sse-fanout.ts";
 import { workerAction, workspaceRelay } from "../workspace-relay.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 import { ServiceError, type Assistance, type workspaceAgents } from "./workspace-agents.ts";
@@ -21,6 +22,7 @@ type Provider = ReturnType<ReturnType<typeof workspaceAgents>["catalog"]>[number
 
 export function agentDirectory(deps: {
   dataDir: string;
+  live(session: string): boolean;
   people(email: string): DirectoryEntry[];
   agents: ReturnType<typeof workspaceAgents>;
   visible(email: string, id: string): boolean;
@@ -34,7 +36,7 @@ export function agentDirectory(deps: {
   const localOwner = existsSync(profile) ? profileSchema.parse(JSON.parse(readFileSync(profile, "utf8"))) : undefined;
   const tasks = new Map<string, { traceId: string; deadline: AbortSignal; expires: number; requests: Set<string> }>();
   const local: WorkspaceLink = directoryLink({ origin: "local", cookie: "" }, deps.dataDir,
-    (signal, body, path = "agents") => request(undefined, false, new URL(path, "http://localhost"), body, signal));
+    (signal, body, path = "agents", onText) => request(undefined, false, new URL(path, "http://localhost"), body, signal, onText));
 
   const readMembers = () => existsSync(roster) ? profileSchema.array().parse(JSON.parse(readFileSync(roster, "utf8"))) : [];
   function providers(email?: string, members = readMembers()) {
@@ -43,10 +45,9 @@ export function agentDirectory(deps: {
       saved: local.savedFor(deps.owner(a.botId)),
     }));
     for (const [target, provider] of relay.providers) {
-      const { agent, session, seen, email: owner } = provider;
+      const { agent, session, email: owner } = provider;
       const workspace = member.parse(members.find(m => m.email === owner) ?? { name: owner, email: owner });
-      const online = agent.online && Date.now() - seen < 15000;
-      items.push({ ...agent, online, workspace, session, target, saved: new Set(agent.saved) });
+      items.push({ ...agent, workspace, session, target, saved: new Set(agent.saved) });
     }
     return items;
   }
@@ -54,7 +55,7 @@ export function agentDirectory(deps: {
     kind: "agent", name: p.name, owner: p.workspace, target: p.target, capabilities: p.capabilities, online: p.online,
   });
 
-  async function request(email: string | undefined, people: boolean, url: URL, body: unknown, abort: AbortSignal) {
+  async function request(email: string | undefined, people: boolean, url: URL, body: unknown, abort: AbortSignal, onText?: (delta: string) => void) {
     const members = readMembers();
     const visible = providers(email, members);
     if (url.searchParams.has("index") || url.searchParams.has("directory")) {
@@ -106,8 +107,10 @@ export function agentDirectory(deps: {
         botId: agent.botId, revision: agent.revision, email: email ?? localOwner?.email ?? "owner@localhost.local",
         message, history: depth === 1 ? input.history : undefined, direct: depth === 1, canAsk: depth < maxDepth && task.requests.size < maxRequests,
       };
-      const candidates = (saved: Set<string>) => entries.filter(e => saved.has(e.target!));
-      const help: Omit<Assistance, "known"> = {
+      const published = () => providers(email).some(p => p.target === target && p.revision === agent.revision);
+      const help: Assistance = {
+        known: entries.filter(e => agent.saved.has(e.target!)),
+        onText: depth === 1 && onText ? delta => { if (published()) onText(delta); } : undefined,
         find: async query => {
           const page = await index.search(entries, directoryQuery.parse({ query, semantic: true, limit: 6 }), agent.saved);
           trace.push({ ...event, event: page.entries.some(e => e.similarity !== undefined) ? "semantic" : "keyword", matches: page.entries.map(e => e.name) });
@@ -122,9 +125,9 @@ export function agentDirectory(deps: {
         },
       };
       const reply = agent.session
-        ? await relay.dispatch(agent.session, job, help, candidates, task.expires, signal)
-        : await deps.agents.run(job, { ...help, known: candidates(agent.saved) }, signal);
-      if (!providers(email).some(p => p.target === target && p.revision === agent.revision)) throw new ServiceError(404, "Publication changed.");
+        ? await relay.dispatch(agent.session, job, help, task.expires, signal)
+        : await deps.agents.run(job, help, signal);
+      if (!published()) throw new ServiceError(404, "Publication changed.");
       if (reply.readback) execution.readback = reply.readback;
       return reply;
     }
@@ -139,15 +142,27 @@ export function agentDirectory(deps: {
     const { email, companyLink, id } = auth.session;
     const controller = new AbortController();
     res.once("close", () => controller.abort());
+    function stream() {
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", "X-Accel-Buffering": "no" });
+      res.flushHeaders();
+      const close = openSseHeartbeat(res, { everyMs: 15000, live: () => deps.live(id), onClose: () => controller.abort() });
+      res.once("close", close);
+      return (event: unknown) => res.write(`data: ${JSON.stringify({ event })}\n\n`);
+    }
     try {
       if (path === "/api/directory/worker") {
         if (!companyLink || method !== "POST") return json(res, 403, { error: "Workspace link required." });
         const input = workerAction.parse(await readBody(req, 1024 * 1024));
+        if (input.action === "watch") return relay.watch(id, email, input.agents, stream(), controller.signal);
         return json(res, 200, await relay.processAction(id, email, input));
       }
       const body = method === "POST" ? await readBody(req, 128 * 1024) : undefined;
-      return json(res, 200, await request(email, companyLink === "people", url, body, controller.signal));
+      const send = body && req.headers.accept === "text/event-stream" ? stream() : undefined;
+      const result = await request(email, companyLink === "people", url, body, controller.signal, send);
+      if (send) res.end(`data: ${JSON.stringify({ result })}\n\n`);
+      else json(res, 200, result);
     } catch (error) {
+      if (res.headersSent) { res.end(); return; }
       if (error instanceof ServiceError) return json(res, error.status, { error: error.message });
       if (error instanceof z.ZodError) return json(res, 400, { error: "Invalid directory request." });
       console.warn("Delegation failed", error instanceof Error ? error.name : "unknown");

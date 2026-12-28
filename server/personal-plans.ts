@@ -1,12 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { NotifyChat } from "./directory-chats.ts";
 import type { WorkspaceLink } from "./workspace-link.ts";
 import { PASS, type RouteHandler } from "./routes/pass.ts";
 import { collaboratorChange } from "./directory-sync.ts";
 import { directoryQuery } from "../shared/company-directory.ts";
 import type { Appointment } from "../shared/personal-plans.ts";
 
-export function personalRoutes(dataDir: string, company: WorkspaceLink | undefined, ownerFor: (id: string) => string | undefined): RouteHandler {
+export function personalRoutes(dataDir: string, company: WorkspaceLink | undefined, ownerFor: (id: string) => string | undefined, notify: NotifyChat): RouteHandler {
   return async ctx => {
     const { path, method, res, auth, json } = ctx;
     if (path === "/api/company/people" && method === "GET") {
@@ -18,7 +19,7 @@ export function personalRoutes(dataDir: string, company: WorkspaceLink | undefin
     }
     if (path === "/api/directory/chats" && (method === "GET" || method === "POST")) {
       if (!company || !auth.scopes.includes("admin")) return json(res, 403, { error: "Owner only." });
-      return company.chats(ctx, company);
+      return company.chats(ctx, company, notify);
     }
     if (path === "/api/directory/activity" && method === "GET") {
       if (!company || !auth.scopes.includes("admin")) return json(res, 403, { error: "Owner only." });
@@ -32,6 +33,7 @@ export function personalRoutes(dataDir: string, company: WorkspaceLink | undefin
       const input = collaboratorChange.safeParse(await ctx.readBody(ctx.req, 2048));
       if (!input.success) return json(res, 400, { error: "Invalid directory target." });
       const ok = await company.pin(input.data.target, input.data.saved, owner);
+      if (ok && !owner) notify({ kind: "directory.chat" });
       return json(res, ok ? 200 : 404, { ok });
     }
     if (method !== "GET") return PASS;

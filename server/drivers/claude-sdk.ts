@@ -142,6 +142,7 @@ export async function runClaudeOnce(input: {
   owner?: CliOwner;
   timeoutMs: number;
   signal?: AbortSignal;
+  onText?: (delta: string) => void;
   maxOutputBytes?: number;
   timedOut?: string;
   aborted?: string;
@@ -178,6 +179,7 @@ export async function runClaudeOnce(input: {
       prompt,
       options: {
         ...input.options,
+        ...(input.onText && { includePartialMessages: true }),
         abortController: abort,
         pathToClaudeCodeExecutable: input.executable,
         spawnClaudeCodeProcess: claudeSpawner({
@@ -202,6 +204,11 @@ export async function runClaudeOnce(input: {
       if (message.type === "result") {
         result = message as unknown as Record<string, unknown>;
         break;
+      }
+      if (message.type === "stream_event" && input.onText) {
+        const event = message.event;
+        if (!message.parent_tool_use_id && event.type === "content_block_delta" && event.delta.type === "text_delta") input.onText(event.delta.text);
+        continue;
       }
       messages.push(message);
     }

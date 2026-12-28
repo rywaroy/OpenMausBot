@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { SseFrames, sseFrameData } from "./drivers/sse-frames.ts";
 import { localIndex } from "./directory-sync.ts";
 import { directoryHint, searchLocal } from "./company-directory.ts";
 import { canonicalTarget, isPublished, publishedTarget, agentResult, type ChatContext, type DirectoryEntry, type DirectoryQuery } from "../shared/company-directory.ts";
@@ -26,7 +27,8 @@ export interface PublishedPeer {
 }
 
 export type WorkspaceLink = ReturnType<typeof directoryLink>;
-export type DirectoryRequest = (signal: AbortSignal, body?: object, path?: string) => Promise<unknown>;
+type StreamEvent = (event: unknown) => void;
+export type DirectoryRequest = (signal: AbortSignal, body?: object, path?: string, onEvent?: StreamEvent) => Promise<unknown>;
 
 export function loadWorkspaceLink(dataDir: string) {
   const file = join(dataDir, "company-link.json");
@@ -35,14 +37,26 @@ export function loadWorkspaceLink(dataDir: string) {
 
 export function connectWorkspace(config: unknown, dataDir?: string) {
   const { origin, cookie, people } = credentials.parse(config);
-  async function request(signal: AbortSignal, body?: object, path = "agents") {
+  async function request(signal: AbortSignal, body?: object, path = "agents", onEvent?: StreamEvent) {
     const response = await fetch(origin + (path.startsWith("agents") || path === "worker" ? "/api/directory/" : "/api/company/") + path, {
       method: body ? "POST" : "GET", redirect: "error", signal,
-      headers: { origin, cookie, "content-type": "application/json" },
+      headers: { origin, cookie, accept: onEvent ? "text/event-stream" : "application/json", "content-type": "application/json" },
       body: JSON.stringify(body),
     });
     if (!response.ok) throw new Error(`Directory request failed (HTTP ${response.status}).`);
-    return response.json();
+    if (!onEvent) return response.json();
+    const frames = new SseFrames(2_000_000);
+    const decoder = new TextDecoder();
+    for await (const chunk of response.body!) {
+      for (const frame of frames.push(decoder.decode(chunk, { stream: true }))) {
+        const data = sseFrameData(frame);
+        if (!data) continue;
+        const packet = JSON.parse(data);
+        if ("result" in packet) return packet.result;
+        if ("event" in packet) onEvent(packet.event);
+      }
+    }
+    throw new Error("Directory stream closed.");
   }
   return directoryLink({ origin, cookie, people }, dataDir, request);
 }
@@ -61,7 +75,7 @@ export function directoryLink({ origin, cookie, people }: { origin: string; cook
   const members = () => request(AbortSignal.timeout(5000), undefined, "exchanges?directory") as Promise<Mailbox>;
   return {
     exchange, members, chats: index.chats, savedFor: index.savedFor, history: index.history,
-    worker: (body: object, signal: AbortSignal) => request(signal, body, "worker"),
+    worker: (body: object, signal: AbortSignal, onEvent?: StreamEvent) => request(signal, body, "worker", onEvent),
     people: people ? async () => await request(AbortSignal.timeout(8000), undefined, "people") as { items: { booked?: Appointment }[] } : undefined,
     savedAgents,
     personLabel({ id, name, department }: Mailbox["people"][number]) {
@@ -118,12 +132,19 @@ export function directoryLink({ origin, cookie, people }: { origin: string; cook
       const service = [...index.rows.values()].find(({ entry }) => isPublished(entry) && canonicalTarget(entry.target!) === target)?.entry;
       if (service) return { published: true, id, botId: target.slice("remote-workspace-".length), name: service.name };
     },
-    sync: index.refresh,
+    publish: undefined as (() => Promise<void>) | undefined,
+    async sync(onChanged?: () => void) {
+      await this.publish?.();
+      const before = JSON.stringify(savedAgents());
+      await index.refresh();
+      if (before !== JSON.stringify(savedAgents())) onChanged?.();
+    },
     async pin(target: string, saved: boolean, owner = "") {
       target = canonicalTarget(target);
       await index.refresh();
       if (![...index.rows.values()].some(({ entry }) => isPublished(entry) && entry.target === target)) return false;
       index.pin(target, saved, owner);
+      await this.publish?.();
       return true;
     },
     async search(input: DirectoryQuery & { suggestNames?: boolean }, refresh = false, owner = "") {
@@ -143,8 +164,9 @@ export function directoryLink({ origin, cookie, people }: { origin: string; cook
       });
       return [...services, ...colleagues];
     },
-    async query(peer: PublishedPeer, message: string, signal: AbortSignal, taskId?: string, caller?: CallingAgent, history?: ChatContext) {
-      const data = await request(AbortSignal.any([signal, AbortSignal.timeout(125_000)]), { botId: peer.botId, message, taskId, caller, history });
+    async query(peer: PublishedPeer, message: string, signal: AbortSignal, taskId?: string, caller?: CallingAgent, history?: ChatContext, onText?: (delta: string) => void) {
+      const data = await request(AbortSignal.any([signal, AbortSignal.timeout(125_000)]), { botId: peer.botId, message, taskId, caller, history },
+        "agents", onText && (delta => onText(z.string().parse(delta))));
       const result = agentResult.parse(data);
       if (result.trace?.length) index.record(result.trace, taskId);
       return result;

@@ -39,6 +39,7 @@ export interface Assignment {
   canAsk: boolean;
 }
 export interface Assistance {
+  onText?: (delta: string) => void;
   known: DirectoryEntry[];
   find(query: string): Promise<DirectoryEntry[]>;
   ask(id: string, question: string): Promise<AgentReply>;
@@ -49,6 +50,7 @@ export function workspaceAgents(deps: CatalogHost & {
   bot(id: string): BotRecord | null;
   available(bot: BotRecord): boolean;
   jobs: SideJobs;
+  publish(): Promise<void> | undefined;
 }) {
   const execution = agentExecution(deps);
   const legacy = join(deps.dataDir, "company-services.json");
@@ -107,6 +109,7 @@ export function workspaceAgents(deps: CatalogHost & {
     record.capabilities = input.data.capabilities;
     if (!existing) records.push(record);
     writeFileAtomic(file(), JSON.stringify(records, null, 2), { mode: 0o600 });
+    await deps.publish();
     return json(res, 200, { ok: true });
   };
 

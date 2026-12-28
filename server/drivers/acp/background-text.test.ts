@@ -49,7 +49,9 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
     const engine = await create(driver);
     expect(engine.generateText).toBeUndefined();
     const usage: TextGenerationUsage[] = [];
-    const answer = await engine.generateMemoryText!("You are the CAPTURE step", { onUsage: (row) => usage.push(row) });
+    const chunks: string[] = [];
+    const answer = await engine.generateMemoryText!("You are the CAPTURE step", { onUsage: row => usage.push(row), onText: text => chunks.push(text) });
+    expect(chunks.join("")).toBe(answer);
     expect(answer).toBe('[{"text":"The person likes jazz","kind":"preference"}]');
     const session = JSON.parse(readFileSync(`${process.env.FAKE_ACP_DUMP}.session.json`, "utf8"));
     expect(session.mcpServers).toEqual([]);

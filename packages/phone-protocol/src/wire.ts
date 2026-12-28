@@ -947,6 +947,7 @@ export interface BotAssignedSkillsWire {
 }
 
 export type ServerFrame =
+  | { kind: "directory.chat"; viewer?: string; update?: { target: string; threadId: string; id: number; offset: number; delta: string } }
   /** Always the first frame of an event stream. `cursor` is `<stream id>:<last seq>`; `resumed`: the frames after the
    * client's `since` follow, so it keeps what it has; otherwise it loads everything again. */
   | { kind: "hello"; cursor: string; resumed: boolean }

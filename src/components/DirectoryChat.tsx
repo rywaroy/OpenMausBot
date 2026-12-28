@@ -4,6 +4,8 @@ import type { DirectoryTurn, SavedAgent } from "../../shared/company-directory";
 import { cn } from "@/lib/cn";
 import { useDraft } from "@/lib/drafts";
 import { t } from "@/lib/i18n";
+import { listenLiveFrames } from "@/lib/live-events";
+import { StreamingReplyContext } from "@/state/live-reply";
 import { MAUS_COLOR_NAMES } from "@/lib/mascot";
 import { randomUuid } from "@/lib/random-uuid";
 import { sendsMessage, useSendKey } from "@/lib/send-key";
@@ -42,7 +44,6 @@ export function SavedAgentsProvider({ children }: { children: ReactNode }) {
   const [failed, setFailed] = useState(false);
   const version = useRef(0);
   const lastThread = useRef(new Map<string, string>());
-  const working = agents.some(a => a.threads.some(thread => thread.status === "working"));
   const refresh = useCallback(async () => {
     const request = ++version.current;
     try {
@@ -58,17 +59,17 @@ export function SavedAgentsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!enabled) return;
     void refresh();
-    window.addEventListener("focus", refresh);
+    const unsubscribe = listenLiveFrames({
+      onFrame(frame) {
+        if (frame.kind === "directory.chat" && !frame.update) void refresh();
+      },
+      onMissedFrames: refresh,
+    });
     return () => {
-      window.removeEventListener("focus", refresh);
+      unsubscribe();
       version.current++;
     };
   }, [enabled, refresh]);
-  useEffect(() => {
-    if (!enabled) return;
-    const timer = window.setInterval(refresh, working ? 1200 : 15000);
-    return () => window.clearInterval(timer);
-  }, [enabled, refresh, working]);
   useEffect(() => {
     if (current) lastThread.current.set(current.target, current.threadId);
   }, [current]);
@@ -88,7 +89,7 @@ function SavedAvatar({ agent, size }: { agent: SavedAgent; size: number }) {
 
 export function SavedAgentRows({ agents, compact, onOpened }: { agents: SavedAgent[]; compact: boolean; onOpened?: () => void }) {
   const current = useStoreSelector(s => s.activeView === "directory-chat" ? s.directoryChat : undefined);
-  const { open, refresh } = useSavedAgents();
+  const { open } = useSavedAgents();
   const showThreads = useShowThreads();
   const [failed, setFailed] = useState(false);
   const choose = (target: string, threadId?: string) => { open(target, threadId); onOpened?.(); };
@@ -96,7 +97,6 @@ export function SavedAgentRows({ agents, compact, onOpened }: { agents: SavedAge
     setFailed(false);
     try {
       await post({ action: "pin", target: agent.id, pinned: !agent.pinned });
-      await refresh();
     } catch { setFailed(true); }
   };
   return <section aria-label={t("discover.savedAgents")} className="flex flex-col gap-0.5">
@@ -140,7 +140,7 @@ export function SavedAgentRows({ agents, compact, onOpened }: { agents: SavedAge
 }
 
 export function DirectoryChat({ target, threadId }: { target: string; threadId: string }) {
-  const { agents, open, refresh, failed } = useSavedAgents();
+  const { agents, open, failed } = useSavedAgents();
   const agent = agents.find(a => a.id === target);
   const thread = agent?.threads.find(row => row.threadId === threadId);
   const [turns, setTurns] = useState<DirectoryTurn[]>([]);
@@ -155,7 +155,25 @@ export function DirectoryChat({ target, threadId }: { target: string; threadId: 
   const online = agent?.online !== false;
   const working = thread?.status === "working";
   const lastId = thread?.lastId;
+  const [stream, setStream] = useState<{ id: number; offset: number; text: string }>();
   const latest = turns.at(-1);
+  const partial = latest?.partial ?? "";
+  useEffect(() => listenLiveFrames({
+    onMissedFrames: () => setReload(n => n + 1),
+    onFrame(frame) {
+      if (frame.kind !== "directory.chat" || !frame.update) return;
+      const { target: agentId, threadId: chat, id, offset, delta } = frame.update;
+      if (agentId !== target || chat !== threadId) return;
+      setStream(previous => {
+        if (previous?.id === id && previous.offset + previous.text.length === offset) {
+          return { ...previous, text: previous.text + delta };
+        }
+        return { id, offset, text: delta };
+      });
+    },
+  }), [target, threadId]);
+  const live = stream && stream.id === lastId && stream.offset + stream.text.length > partial.length
+    ? partial.slice(0, stream.offset) + stream.text : partial;
   const loaded = !lastId || (latest?.id === lastId && (thread.status !== "done" || latest.reply !== null));
   useEffect(() => {
     if (!lastId) return;
@@ -169,15 +187,15 @@ export function DirectoryChat({ target, threadId }: { target: string; threadId: 
   useEffect(() => {
     if (!thread?.unread || !loaded || working) return;
     const read = () => {
-      if (!document.hidden) void post({ action: "read", target, threadId, through: lastId }).then(refresh).catch(() => setLoadFailed(true));
+      if (!document.hidden) void post({ action: "read", target, threadId, through: lastId }).catch(() => setLoadFailed(true));
     };
     read();
     document.addEventListener("visibilitychange", read);
     return () => document.removeEventListener("visibilitychange", read);
-  }, [target, threadId, thread?.unread, lastId, loaded, working, refresh, reload]);
+  }, [target, threadId, thread?.unread, lastId, loaded, working, reload]);
   useLayoutEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [turns]);
+  }, [turns, live]);
   useLayoutEffect(() => {
     if (!field.current) return;
     field.current.style.height = "auto";
@@ -191,7 +209,6 @@ export function DirectoryChat({ target, threadId }: { target: string; threadId: 
     try {
       await post({ action: "send", target, threadId, message: draft });
       setDraft("");
-      await refresh();
     } catch { setSendFailed(true); }
     finally { setSending(false); field.current?.focus(); }
   };
@@ -226,9 +243,11 @@ export function DirectoryChat({ target, threadId }: { target: string; threadId: 
             <CopyButton text={turn.message} />
             <div dir="auto" title={new Date(turn.at).toLocaleString()} className={cn("chat-text whitespace-pre-wrap [overflow-wrap:anywhere]", SIMPLE_BUBBLE_MAX, SIMPLE_USER_BUBBLE)}>{turn.message}</div>
           </div>
-          {turn.reply ? <div className="group flex items-center gap-1">
-            <div className={cn("min-w-0 [overflow-wrap:anywhere]", SIMPLE_BUBBLE_MAX, SIMPLE_BOT_BUBBLE)}><ChatMarkdown text={turn.reply} /></div>
-            <CopyButton text={turn.reply} />
+          {turn.reply || (turn.id === lastId && thread?.status !== "failed" && live) ? <div className="group flex items-center gap-1">
+            <div className={cn("min-w-0 [overflow-wrap:anywhere]", SIMPLE_BUBBLE_MAX, SIMPLE_BOT_BUBBLE)}>
+              <StreamingReplyContext value={!turn.reply}><ChatMarkdown text={turn.reply ?? live} /></StreamingReplyContext>
+            </div>
+            {turn.reply && <CopyButton text={turn.reply} />}
           </div> : <p role="status" className="text-sm text-ink-secondary">{t(turn.id === lastId && thread?.status !== "failed" ? "sidebar.preview.working" : "discover.replyFailed")}</p>}
         </div>)}
         {!loaded && !loadFailed && <p role="status" className="text-sm text-ink-secondary">{t("discover.loading")}</p>}

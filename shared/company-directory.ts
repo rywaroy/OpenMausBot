@@ -75,6 +75,7 @@ export interface SavedAgent {
 
 export interface DirectoryTurn {
   id: number;
+  partial?: string;
   message: string;
   reply: string | null;
   at: number;

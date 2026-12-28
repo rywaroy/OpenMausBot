@@ -173,6 +173,7 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
         const text = update?.content?.text;
         if (typeof text !== "string") return;
         output += text;
+        input.options?.onText?.(text);
         if (output.length > BACKGROUND_TEXT_MAX_CHARS) finish(new Error(`${name} background answer exceeded its limit`));
       }
     };

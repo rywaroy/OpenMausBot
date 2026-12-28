@@ -688,10 +688,18 @@ async function playOneShot(prompt: string): Promise<void> {
   }
   if (process.env.FAKE_CLAUDE_TEXT_ROUTES && existsSync(process.env.FAKE_CLAUDE_TEXT_ROUTES)) {
     try {
-      const routes = JSON.parse(readFileSync(process.env.FAKE_CLAUDE_TEXT_ROUTES, "utf8")) as Record<string, string>;
+      const routes = JSON.parse(readFileSync(process.env.FAKE_CLAUDE_TEXT_ROUTES, "utf8")) as Record<string, string | string[]>;
       const hit = Object.entries(routes).find(([marker]) => prompt.includes(marker));
       if (hit) {
-        await replyText(hit[1]);
+        const reply = hit[1];
+        if (Array.isArray(reply) && argv.includes("--include-partial-messages")) {
+          for (const text of reply) {
+            out({ type: "stream_event", session_id: "fake-session", parent_tool_use_id: null,
+              event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } } });
+            await new Promise(resolve => setTimeout(resolve, 150));
+          }
+        }
+        await replyText(Array.isArray(reply) ? reply.join("") : reply);
       }
     } catch {}
   }

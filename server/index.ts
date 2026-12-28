@@ -4722,6 +4722,7 @@ function broadcast(payload: Record<string, unknown>, options: { adminOnly?: bool
 
 function streamJson(client: SseClient, event: ReplayFrame, ownGroups?: OwnGroupFrames, projected?: Map<Record<string, unknown>, string>): string | null {
   const { kind, seq, payload } = event;
+  if (kind === "directory.chat" && payload?.viewer !== undefined && payload.viewer !== (client.profileSession?.email ?? client.person?.email ?? "")) return null;
   const base = client.admin ? event.json : event.clientJson;
   if (base === null || !payload || !wants(client, kind, event.frames) || !teamOwners.reaches(client.ask, payload) || !streamFor(client, event.person)) return null;
   const selected = (CLOUD_TEAM || SELF_HOSTED) && kind === "config" && event.clientJson !== null
@@ -9384,14 +9385,14 @@ const capabilityHost = {
 const hostsDirectory = !DESKTOP_MANAGED && (cfg.signIn?.members?.length || existsSync(join(DATA_DIR, "company-services.json")) || existsSync(join(DATA_DIR, "workspace.json")));
 if (peerExchange && (hostsDirectory || workspaceLink)) {
   const agents = workspaceAgents({
-    dataDir: DATA_DIR, jobs: sideJobs, bot: id => store.bot(id),
+    dataDir: DATA_DIR, jobs: sideJobs, bot: id => store.bot(id), publish: () => remoteDirectory?.publish?.(),
     available: bot => !botHolds.text(bot.id, threadLanguage(bot.threadId)), ...capabilityHost,
   });
   const owner = (id: string) => directoryOwnerFor(id)!;
   if (remoteDirectory) serveWorkspace(remoteDirectory, agents, owner);
   if (hostsDirectory) {
     const directory = agentDirectory({
-      dataDir: DATA_DIR, agents, people: peerExchange.entries, owner,
+      dataDir: DATA_DIR, agents, people: peerExchange.entries, owner, live: id => sessions.isLive(id),
       visible: (email, id) => visibleTo({ kind: "member", email }).bot(id),
     });
     workspaceLink ??= directory.local;
@@ -9399,13 +9400,13 @@ if (peerExchange && (hostsDirectory || workspaceLink)) {
   }
   ROUTES.push(agents.route);
 }
-if (peerExchange) ROUTES.push(peerExchange.route, personalRoutes(DATA_DIR, workspaceLink, directoryOwnerFor));
+if (peerExchange) ROUTES.push(peerExchange.route, personalRoutes(DATA_DIR, workspaceLink, directoryOwnerFor, event => broadcast(event, { adminOnly: true })));
 const peerAssistant = workspaceLink?.exchange && !workspaceTeam() ? createPeerAssistant({
   dir: DATA_DIR, store, exchange: workspaceLink.exchange, directory: workspaceLink.members, personLabel: workspaceLink.personLabel,
   ...capabilityHost,
 }) : undefined;
 if (workspaceLink) {
-  const refresh = () => void workspaceLink?.sync().catch(error => console.warn("Directory sync:", error.message));
+  const refresh = () => void workspaceLink?.sync(() => broadcast({ kind: "directory.chat" }, { adminOnly: true })).catch(error => console.warn("Directory sync:", error.message));
   void refresh();
   setInterval(() => { if (!companyShutdown) refresh(); }, 15_000).unref();
 }

@@ -1,5 +1,12 @@
 import { expect, it } from "vitest";
-import { resolveAgentDecision } from "./agent-execution.ts";
+import { previewAgentDecision, resolveAgentDecision } from "./agent-execution.ts";
+
+it("streams answer text and source-backed passages while withholding tool decisions", () => {
+  expect(previewAgentDecision('{"action":"tool","index":0,"args":{"answer":"private', [])).toBe("");
+  expect(previewAgentDecision('{"action":"ask","id":"abc","question":"private', [])).toBe("");
+  expect(previewAgentDecision('```json\n{"action":"answer","answer":"Hello\\nworld\\u4', [])).toBe("Hello\nworld");
+  expect(previewAgentDecision('{"action":"quote","excerpts":["floor 7","floor 3","room', ["floor 3 room 2"])).toBe("floor 3\nroom");
+});
 
 it("keeps only excerpts present in this owner's lookup", () => {
   const source = "Workshop C moved to floor 3.";

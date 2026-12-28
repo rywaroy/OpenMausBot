@@ -118,6 +118,21 @@ describe("createOpenAIChatRuntime one-shot usage", () => {
   };
   const choices = [{ message: { content: "helper result" }, finish_reason: "stop" }];
 
+  it("streams only assistant text from a helper call", async () => {
+    const instance = await fixture({});
+    vi.mocked(fetch).mockResolvedValueOnce(new Response([
+      'data: {"choices":[{"index":0,"delta":{"reasoning_content":"private"}}]}',
+      'data: {"choices":[{"index":0,"delta":{"content":"Hello"}}]}',
+      'data: {"choices":[{"index":0,"delta":{"content":" there"},"finish_reason":"stop"}]}',
+      "data: [DONE]", "",
+    ].join("\n\n"), { headers: { "content-type": "text/event-stream" } }));
+    const chunks: string[] = [];
+    const text = await instance.generateText!("greet", { finalTextOnly: true, onText: chunk => chunks.push(chunk) });
+    expect(chunks).toEqual(["Hello", " there"]);
+    expect(text).toBe("Hello there");
+    await instance.dispose();
+  });
+
   it("reports the actual helper model and known provider usage once, preserving the text result", async () => {
     const instance = await fixture({
       model: "grok-3-mini-actual", choices,

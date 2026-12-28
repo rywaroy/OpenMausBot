@@ -7,26 +7,50 @@ import type { DirectoryTurn, SavedAgent } from "../shared/company-directory.ts";
 import { loadEnvironmentId } from "./environment.ts";
 import { sessionCookieName } from "./request-auth.ts";
 import { SessionRegistry } from "./sessions.ts";
+import { openSse } from "./testing/sse.ts";
+import { fingerprint } from "./capability-sharing.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 it("chats with a saved agent directly and keeps follow-ups in the selected thread", async ({ onTestFinished }) => {
   const email = "reader@example.test";
-  let token = "";
+  const publisher = "publisher@example.test";
+  let token = "", publisherToken = "";
   const remote = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, (config, dir) => {
-    config.signIn = { members: [email] };
+    config.signIn = { members: [email, publisher] };
     const sessions = new SessionRegistry({ file: join(dir, "sessions.json"), emailScopes: () => ["client"] });
     token = sessions.issue({ companyLink: true, email, label: "Reader", scopes: ["client"] }).token;
+    publisherToken = sessions.issue({ companyLink: true, email: publisher, label: "Publisher", scopes: ["client"] }).token;
     sessions.close();
-    const file = join(dir, "answers.json");
-    writeFileSync(file, JSON.stringify({ "BLUE-ANSWER": "REMEMBERED", "FIRST-QUESTION": "BLUE-ANSWER", "FOLLOW-UP": "NEW-THREAD" }));
-    config.instances.claude.environment = { FAKE_CLAUDE_TEXT_ROUTES: file };
   });
   onTestFinished(() => remote.close());
   const { url: origin, dataDir } = remote.info;
-  const { bot } = await runControlOmb(["new-bot", "--name", "Guide", "--url", origin]) as { bot: { id: string } };
-  const { bot: second } = await runControlOmb(["new-bot", "--name", "Editor", "--url", origin]) as { bot: { id: string } };
-  writeFileSync(join(dataDir, "published-agents.json"), JSON.stringify([bot, second].map(item => ({ botId: item.id, capabilities: ["Help"] }))));
-  const cookie = sessionCookieName(Number(new URL(origin).port), loadEnvironmentId(dataDir)) + "=" + token;
+  const cookieName = sessionCookieName(Number(new URL(origin).port), loadEnvironmentId(dataDir));
+  const provider = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, (config, dir) => {
+    writeFileSync(join(dir, "company-link.json"), JSON.stringify({ origin, cookie: cookieName + "=" + publisherToken }));
+    const file = join(dir, "answers.json");
+    writeFileSync(file, JSON.stringify({
+      "BLUE-ANSWER": ["REMEM", "BERED"],
+      "FIRST-QUESTION": ['{"action":"answer","answer":"BLUE', '-ANSWER"}'],
+      "FOLLOW-UP": ["NEW", "-THREAD"],
+    }));
+    config.instances.claude.environment = { FAKE_CLAUDE_TEXT_ROUTES: file };
+  });
+  onTestFinished(() => provider.close());
+  const { bot } = await runControlOmb(["new-bot", "--name", "Guide", "--url", provider.info.url]) as { bot: { id: string } };
+  const { bot: second } = await runControlOmb(["new-bot", "--name", "Editor", "--url", provider.info.url]) as { bot: { id: string } };
+  for (const item of [bot, second]) {
+    const url = provider.info.url;
+    const response = await fetch(url + "/api/bots/" + item.id + "/publication", {
+      method: "PUT", headers: { origin: url, "content-type": "application/json" },
+      body: JSON.stringify({ capabilities: ["Help"], bindings: [], enabled: true }),
+    });
+    expect(response.status).toBe(200);
+  }
+  const cookie = cookieName + "=" + token;
+  await expect.poll(async () => {
+    const response = await fetch(origin + "/api/directory/agents", { headers: { cookie } });
+    return (await response.json() as { agents: unknown[] }).agents.length;
+  }, { timeout: hostTimeout(10000) }).toBe(2);
   const local = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, (_, dir) => {
     writeFileSync(join(dir, "company-link.json"), JSON.stringify({ origin, cookie }));
   });
@@ -34,7 +58,9 @@ it("chats with a saved agent directly and keeps follow-ups in the selected threa
   const { url } = local.info;
   const { bots } = await (await fetch(url + "/api/bots?messages=0")).json() as { bots: { id: string; defaultBot?: object; threadId: string }[] };
   const owner = bots.find(b => b.defaultBot)!;
-  const target = "remote-workspace-" + bot.id;
+  const events = await openSse(url + "/api/events");
+  onTestFinished(() => events.close());
+  const target = "remote-workspace-" + fingerprint([publisher, bot.id]);
   const headers = { origin: url, "content-type": "application/json" };
   const save = (saved: boolean, id = target) => fetch(url + "/api/bots/" + owner.id + "/directory", {
     method: "PUT", headers, body: JSON.stringify({ target: id, saved }),
@@ -44,8 +70,18 @@ it("chats with a saved agent directly and keeps follow-ups in the selected threa
   const post = (body: object) => fetch(chats, { method: "POST", headers, body: JSON.stringify({ target, ...body }) });
   const history = async (threadId: string) => (await fetch(chats + "?" + new URLSearchParams({ target, threadId }))).json() as Promise<DirectoryTurn[]>;
   async function ask(threadId: string, message: string, reply: string) {
-    expect((await post({ action: "send", threadId, message })).status).toBe(202);
-    await expect.poll(async () => (await history(threadId)).at(-1)?.reply, { timeout: hostTimeout(15000) }).toBe(reply);
+    const response = await post({ action: "send", threadId, message });
+    expect(response.status).toBe(202);
+    const { id } = await response.json() as { id: number };
+    const first = await events.until(frame => frame.kind === "directory.chat" && frame.update?.id === id, hostTimeout(15000));
+    expect(first.update).toMatchObject({ target, threadId, offset: 0 });
+    expect(reply.startsWith(first.update.delta)).toBe(true);
+    expect(first.update.delta.length).toBeGreaterThan(0);
+    expect(first.update.delta.length).toBeLessThan(reply.length);
+    expect((await history(threadId)).at(-1)).toMatchObject({ reply: null, partial: first.update.delta });
+    await events.until(frame => frame.kind === "directory.chat" && !frame.update && frame.seq > first.seq, hostTimeout(15000));
+    expect(events.frames.filter(frame => frame.update?.id === id).map(frame => frame.update.delta).join("")).toBe(reply);
+    expect((await history(threadId)).at(-1)?.reply).toBe(reply);
   }
   const first = randomUUID();
   expect((await save(true)).status).toBe(200);
@@ -64,7 +100,7 @@ it("chats with a saved agent directly and keeps follow-ups in the selected threa
   expect((await post({ action: "send", threadId: first, message: "FOLLOW-UP" })).status).toBe(404);
   await save(true);
   expect((await history(first)).map(turn => turn.reply)).toEqual(["BLUE-ANSWER", "REMEMBERED"]);
-  const editor = "remote-workspace-" + second.id;
+  const editor = "remote-workspace-" + fingerprint([publisher, second.id]);
   await save(true, editor);
   await post({ action: "pin", target: editor, pinned: true });
   expect((await list())[0]).toMatchObject({ id: editor, pinned: true, threads: [] });

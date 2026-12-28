@@ -972,16 +972,19 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         return () => listeners.delete(listener);
       },
     },
-    generateText: async (prompt, { signal, onUsage, model: named, checkModel, maxOutputTokens, finalTextOnly, threadId, fallback } = {}) => {
+    generateText: async (prompt, { signal, onText, onUsage, model: named, checkModel, maxOutputTokens, finalTextOnly, threadId, fallback } = {}) => {
       const model = named ?? options.generateModel?.() ?? fallback?.model ?? options.models().default;
       signal?.throwIfAborted();
       checkModel?.(model);
       const headerContext: RuntimeHeaderContext = { ...(threadId ? { threadId } : {}), providerInstanceId: input.instanceId };
       const headerSecrets = customHeaderSecrets(options.customHeaders, headerContext);
       try {
+        const deltas = onText && new MaskedDeltas(headerSecrets, text => maskCustomSecrets(text, headerSecrets),
+          (text, kind) => { if (kind === "assistant_text") onText(text); });
         const route = finalTextOnly && routes.routeFor(model, true) === "responses" ? "responses" : "chat";
         const { text, reasoning, toolCalls, responseOutput } = await completeOn(route,
-          [{ role: "user", content: prompt }], model, false, signal, undefined, [], undefined, threadId, { onUsage, maxOutputTokens, headerContext });
+          [{ role: "user", content: prompt }], model, !!deltas, signal, deltas?.feed.bind(deltas), [], undefined, threadId, { onUsage, maxOutputTokens, headerContext });
+        deltas?.feed("", "assistant_text", true);
         if (toolCalls.length) throw new ChatProtocolError("provider returned tool calls to a text-only helper");
         const answer = finalTextOnly && responseOutput ? finalResponseText(responseOutput) : finalTextOnly || text.trim() ? text : reasoning;
         return maskCustomSecrets(answer, headerSecrets);

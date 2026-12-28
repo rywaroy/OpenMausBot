@@ -12,55 +12,55 @@ const listing = z.object({
 });
 const id = z.string().uuid();
 export const workerAction = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("poll"), agents: listing.array() }),
+  z.object({ action: z.literal("watch"), agents: listing.array() }),
+  z.object({ action: z.literal("publish"), agents: listing.array() }),
+  z.object({ action: z.literal("delta"), id, text: z.string() }),
   z.object({ action: z.literal("find"), id, query: z.string().min(1).max(200) }),
   z.object({ action: z.literal("ask"), id, target: z.string(), withEvidence: z.literal(true).optional(), question: z.string().trim().min(1).max(20000) }),
   agentReply.extend({ action: z.literal("reply"), id }),
   z.object({ action: z.literal("failed"), id }),
 ]);
-const delivery = z.object({
-  active: id.array(),
-  jobs: z.array(z.object({
-    id, identity: callIdentity.optional(), expires: z.number(), botId: z.string(), revision: z.string(), email: z.string(), message: z.string(),
-    history: chatContext.optional(), direct: z.boolean(), canAsk: z.boolean(), known: directoryEntry.array(),
-  })),
+const assignment = z.object({
+  id, identity: callIdentity.optional(), expires: z.number(), botId: z.string(), revision: z.string(), email: z.string(), message: z.string(),
+  history: chatContext.optional(), direct: z.boolean(), canAsk: z.boolean(), known: directoryEntry.array(),
 });
-
-type AssignmentCandidates = (saved: Set<string>) => Assistance["known"];
+const delivery = z.union([z.object({ cancel: id }), assignment]);
 
 export function workspaceRelay() {
-  const providers = new Map<string, { session: string; email: string; seen: number; agent: z.infer<typeof listing> }>();
+  const streams = new Map<string, (event: z.infer<typeof delivery>) => void>();
+  const providers = new Map<string, { session: string; email: string; agent: z.infer<typeof listing> }>();
   const pending = new Map<string, {
-    session: string; job: Assignment; expires: number; help: Omit<Assistance, "known">; candidates: AssignmentCandidates; delivered: boolean;
+    session: string; help: Assistance;
     resolve(reply: AgentReply): void; reject(e: Error): void;
   }>();
 
-  async function processAction(session: string, email: string, input: z.infer<typeof workerAction>) {
-    if (input.action === "poll") {
-      const seen = Date.now();
-      const updates = new Map(input.agents.map(agent => [publishedTarget(fingerprint([email, agent.botId])), agent]));
-      for (const [target, p] of providers) {
-        if (p.session === session && !updates.has(target)) providers.delete(target);
-      }
-      for (const [target, agent] of updates) providers.set(target, { session, email, seen, agent });
-      const jobs = [];
-      const active = [];
-      for (const [id, p] of pending) {
-        if (p.session !== session) continue;
-        active.push(id);
-        if (p.delivered) continue;
-        p.delivered = true;
-        const item = input.agents.find(a => a.botId === p.job.botId && a.revision === p.job.revision);
-        if (!item) {
-          p.reject(new ServiceError(404, "Publication withdrawn."));
-          continue;
-        }
-        jobs.push({ id, expires: p.expires, ...p.job, known: p.candidates(new Set(item.saved)) });
-      }
-      return { jobs, active };
+  function publish(session: string, email: string, agents: z.infer<typeof listing>[]) {
+    for (const [target, p] of providers) if (p.session === session) providers.delete(target);
+    for (const agent of agents) providers.set(publishedTarget(fingerprint([email, agent.botId])), { session, email, agent });
+  }
+
+  function watch(session: string, email: string, agents: z.infer<typeof listing>[], send: (event: z.infer<typeof delivery>) => void, signal: AbortSignal) {
+    streams.set(session, send);
+    publish(session, email, agents);
+    signal.addEventListener("abort", () => {
+      if (streams.get(session) !== send) return;
+      streams.delete(session);
+      for (const p of providers.values()) if (p.session === session) p.agent.online = false;
+      for (const p of pending.values()) if (p.session === session) p.reject(new ServiceError(503, "Agent offline."));
+    }, { once: true });
+  }
+
+  async function processAction(session: string, email: string, input: Exclude<z.infer<typeof workerAction>, { action: "watch" }>) {
+    if (input.action === "publish") {
+      publish(session, email, input.agents);
+      return { ok: true };
     }
     const item = pending.get(input.id);
-    if (!item || item.session !== session || !item.delivered) throw new ServiceError(404, "Assignment unavailable.");
+    if (!item || item.session !== session) throw new ServiceError(404, "Assignment unavailable.");
+    if (input.action === "delta") {
+      item.help.onText?.(input.text);
+      return { ok: true };
+    }
     if (input.action === "find") return item.help.find(input.query);
     if (input.action === "ask") {
       const result = await item.help.ask(input.target, input.question);
@@ -72,32 +72,51 @@ export function workspaceRelay() {
     return { ok: true };
   }
 
-  function dispatch(session: string, job: Assignment, help: Omit<Assistance, "known">, candidates: AssignmentCandidates, expires: number, signal: AbortSignal) {
+  function dispatch(session: string, job: Assignment, help: Assistance, expires: number, signal: AbortSignal) {
     signal.throwIfAborted();
+    const send = streams.get(session);
+    if (!send) throw new ServiceError(503, "Agent offline.");
     const id = randomUUID();
     const promise = new Promise<AgentReply>((resolve, reject) => {
-      pending.set(id, { session, job, help, candidates, expires, delivered: false, resolve, reject });
+      pending.set(id, { session, help, resolve, reject });
+      send({ id, expires, ...job, known: help.known });
     });
-    const cancel = () => pending.get(id)?.reject(signal.reason);
+    const cancel = () => {
+      send({ cancel: id });
+      pending.get(id)?.reject(signal.reason);
+    };
     signal.addEventListener("abort", cancel, { once: true });
     return promise.finally(() => {
       pending.delete(id);
       signal.removeEventListener("abort", cancel);
     });
   }
-  return { providers, processAction, dispatch };
+  return { providers, watch, processAction, dispatch };
 }
 
 export function serveWorkspace(link: WorkspaceLink, agents: ReturnType<typeof workspaceAgents>, owner: (botId: string) => string) {
   const running = new Map<string, AbortController>();
-  let published = false;
-  let polling: Promise<void> | undefined;
-  async function execute({ id, expires, known, ...job }: z.infer<typeof delivery>["jobs"][number]) {
+  async function execute({ id, expires, known, ...job }: z.infer<typeof assignment>) {
     const controller = new AbortController();
     running.set(id, controller);
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(0, expires - Date.now()))]);
+    let buffer = "";
+    let sending: Promise<void> | undefined;
+    let failed: unknown;
+    async function flush() {
+      while (buffer) {
+        const text = buffer;
+        buffer = "";
+        await link.worker({ action: "delta", id, text }, signal);
+      }
+      sending = undefined;
+    }
     try {
       const reply = await agents.run(job, {
+        onText: job.history && (delta => {
+          buffer += delta;
+          sending ??= flush().catch(error => { failed = error; });
+        }),
         known,
         find: async query => directoryEntry.array().parse(await link.worker({ action: "find", id, query }, signal)),
         ask: async (target, question) => {
@@ -105,6 +124,8 @@ export function serveWorkspace(link: WorkspaceLink, agents: ReturnType<typeof wo
           return agentReply.parse(typeof result === "string" ? { reply: result } : result);
         },
       }, signal);
+      await sending;
+      if (failed) throw failed;
       await link.worker({ action: "reply", id, ...reply }, signal);
     } catch (error) {
       if (!signal.aborted) {
@@ -115,19 +136,27 @@ export function serveWorkspace(link: WorkspaceLink, agents: ReturnType<typeof wo
       running.delete(id);
     }
   }
-  async function poll() {
-    const items = agents.catalog();
-    if (!items.length && !published && !running.size) return;
-    const result = delivery.parse(await link.worker({
-      action: "poll", agents: items.map(item => ({ ...item, saved: [...link.savedFor(owner(item.botId))] })),
-    }, AbortSignal.timeout(8000)));
-    published = !!items.length;
-    for (const [id, controller] of running) if (!result.active.includes(id)) controller.abort();
-    for (const job of result.jobs) void execute(job).catch(e => console.warn("Workspace reply failed", e.message));
+  let published = "";
+  async function update() {
+    const items = agents.catalog().map(item => ({ ...item, saved: [...link.savedFor(owner(item.botId))] }));
+    const version = JSON.stringify(items);
+    if (version === published || (!published && !items.length)) return;
+    if (published) {
+      await link.worker({ action: "publish", agents: items }, AbortSignal.timeout(8000));
+      published = version;
+      return;
+    }
+    published = version;
+    void link.worker({ action: "watch", agents: items }, new AbortController().signal, event => {
+      const item = delivery.parse(event);
+      if ("cancel" in item) running.get(item.cancel)?.abort();
+      else void execute(item).catch(e => console.warn("Workspace reply failed", e.message));
+    }).catch(error => {
+      published = "";
+      for (const controller of running.values()) controller.abort();
+      console.warn("Workspace stream closed", error.message);
+      setTimeout(update, 2000).unref();
+    });
   }
-  const refresh = () => polling ??= poll().finally(() => { polling = undefined; });
-  const update = () => void refresh().catch(e => console.warn("Workspace sync failed", e.message));
-  update();
-  setInterval(update, 2000).unref();
-  return refresh;
+  link.publish = update;
 }
