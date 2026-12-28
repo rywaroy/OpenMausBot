@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { localIndex } from "./directory-sync.ts";
 import { directoryHint, searchLocal } from "./company-directory.ts";
-import { canonicalTarget, isPublished, publishedTarget, agentResult, type DirectoryEntry, type DirectoryQuery } from "../shared/company-directory.ts";
+import { canonicalTarget, isPublished, publishedTarget, agentResult, type ChatContext, type DirectoryEntry, type DirectoryQuery } from "../shared/company-directory.ts";
 import type { CallingAgent } from "./call-identity.ts";
 import type { Appointment } from "../shared/personal-plans.ts";
 import type { Mailbox, PeerAction } from "./peer-exchange.ts";
@@ -60,7 +60,7 @@ export function directoryLink({ origin, cookie, people }: { origin: string; cook
   const exchange = people ? async (action?: PeerAction) => await request(AbortSignal.timeout(8000), action, "exchanges?active") as Mailbox : undefined;
   const members = () => request(AbortSignal.timeout(5000), undefined, "exchanges?directory") as Promise<Mailbox>;
   return {
-    exchange, members, savedFor: index.savedFor, history: index.history,
+    exchange, members, chats: index.chats, savedFor: index.savedFor, history: index.history,
     worker: (body: object, signal: AbortSignal) => request(signal, body, "worker"),
     people: people ? async () => await request(AbortSignal.timeout(8000), undefined, "people") as { items: { booked?: Appointment }[] } : undefined,
     savedAgents,
@@ -143,8 +143,8 @@ export function directoryLink({ origin, cookie, people }: { origin: string; cook
       });
       return [...services, ...colleagues];
     },
-    async query(peer: PublishedPeer, message: string, signal: AbortSignal, taskId?: string, caller?: CallingAgent) {
-      const data = await request(AbortSignal.any([signal, AbortSignal.timeout(125_000)]), { botId: peer.botId, message, taskId, caller });
+    async query(peer: PublishedPeer, message: string, signal: AbortSignal, taskId?: string, caller?: CallingAgent, history?: ChatContext) {
+      const data = await request(AbortSignal.any([signal, AbortSignal.timeout(125_000)]), { botId: peer.botId, message, taskId, caller, history });
       const result = agentResult.parse(data);
       if (result.trace?.length) index.record(result.trace, taskId);
       return result;

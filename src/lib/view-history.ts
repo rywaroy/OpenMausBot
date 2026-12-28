@@ -7,7 +7,8 @@ import type { AppState } from "@/state/store";
 export type ViewPlace =
   | { view: "chat"; id: string; threadId?: string; projectId?: string }
   | { view: "web-panel"; id: string | null }
-  | { view: Exclude<AppState["activeView"], "chat" | "web-panel"> };
+  | { view: "directory-chat"; target: string; threadId: string }
+  | { view: Exclude<AppState["activeView"], "chat" | "web-panel" | "directory-chat"> };
 
 export interface ViewHistory {
   entries: readonly ViewPlace[];
@@ -19,7 +20,7 @@ export const EMPTY_VIEW_HISTORY: ViewHistory = { entries: [], index: -1 };
 /** How many places Back can reach; the oldest go first. */
 export const VIEW_HISTORY_LIMIT = 50;
 
-export type PlaceState = Pick<AppState, "activeView" | "selectedId" | "bots" | "groups" | "webPanelId" | "newChat" | "forkPanel" | "config">;
+export type PlaceState = Pick<AppState, "activeView" | "directoryChat" | "selectedId" | "bots" | "groups" | "webPanelId" | "newChat" | "forkPanel" | "config">;
 
 /** The thread a room shows: with its feed, the one open beside or over the feed (none while only the feed shows);
  * otherwise the room's current thread. */
@@ -31,6 +32,7 @@ export function roomThreadShown(state: Pick<PlaceState, "forkPanel" | "config">,
 
 /** The place on screen now, or null while nothing is open yet. */
 export function currentPlace(state: PlaceState): ViewPlace | null {
+  if (state.activeView === "directory-chat") return state.directoryChat ? { view: "directory-chat", ...state.directoryChat } : null;
   if (state.activeView === "web-panel") return { view: "web-panel", id: state.webPanelId ?? null };
   if (state.activeView !== "chat") return { view: state.activeView };
   if (!state.selectedId) return null;
@@ -52,6 +54,7 @@ export function placeSettled(state: Pick<AppState, "activeView" | "selectedId" |
 export function placeKey(place: ViewPlace | null): string {
   if (!place) return "";
   if (place.view === "chat") return `chat:${place.id}:${place.threadId ?? ""}${place.projectId ? `:${place.projectId}` : ""}`;
+  if (place.view === "directory-chat") return `directory-chat:${place.target}:${place.threadId}`;
   if (place.view === "web-panel") return `web-panel:${place.id ?? ""}`;
   return place.view;
 }

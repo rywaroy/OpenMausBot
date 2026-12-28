@@ -2,7 +2,7 @@ import { callIdentity } from "./call-identity.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { fingerprint } from "./capability-sharing.ts";
-import { agentReply, directoryEntry, publishedTarget, type AgentReply } from "../shared/company-directory.ts";
+import { agentReply, chatContext, directoryEntry, publishedTarget, type AgentReply } from "../shared/company-directory.ts";
 import { capabilities, ServiceError, type Assignment, type Assistance, type workspaceAgents } from "./routes/workspace-agents.ts";
 import type { WorkspaceLink } from "./workspace-link.ts";
 
@@ -22,7 +22,7 @@ const delivery = z.object({
   active: id.array(),
   jobs: z.array(z.object({
     id, identity: callIdentity.optional(), expires: z.number(), botId: z.string(), revision: z.string(), email: z.string(), message: z.string(),
-    direct: z.boolean(), canAsk: z.boolean(), known: directoryEntry.array(),
+    history: chatContext.optional(), direct: z.boolean(), canAsk: z.boolean(), known: directoryEntry.array(),
   })),
 });
 

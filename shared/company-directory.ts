@@ -51,3 +51,31 @@ const collaborationEvent = z.object({
 });
 export type CollaborationEvent = z.infer<typeof collaborationEvent>;
 export const agentResult = agentReply.extend({ trace: z.array(collaborationEvent).optional() });
+
+export const chatContext = z.array(z.object({ message: z.string(), reply: z.string() })).max(12);
+export type ChatContext = z.infer<typeof chatContext>;
+
+export interface DirectoryThread {
+  threadId: string;
+  title: string;
+  lastId: number;
+  unread: boolean;
+  status: "working" | "failed" | "done";
+}
+
+export interface SavedAgent {
+  id: string;
+  name: string;
+  workspace?: string;
+  description: string;
+  online?: boolean;
+  pinned: boolean;
+  threads: DirectoryThread[];
+}
+
+export interface DirectoryTurn {
+  id: number;
+  message: string;
+  reply: string | null;
+  at: number;
+}

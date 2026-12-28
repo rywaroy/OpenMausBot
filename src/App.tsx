@@ -78,6 +78,8 @@ import { cloudFirstRun, cloudWelcomeVisible, useCloudWelcome } from "@/lib/cloud
 import { engineReady } from "@/components/EngineLibrary";
 import { CommandPalette } from "@/components/CommandPalette";
 import { t } from "@/lib/i18n";
+import { DirectoryChat, SavedAgentsProvider } from "@/components/DirectoryChat";
+import { randomUuid } from "@/lib/random-uuid";
 import { botCycleStep, isFocusComposerShortcut, shouldOpenKeyboardShortcuts, viewHistoryStep } from "@/lib/keyboard-shortcuts"; import { stepViewHistory, useRecordViewHistory } from "@/hooks/use-view-history";
 import { isStartFreshShortcut, startFreshRefusal } from "@/lib/start-fresh";
 import { useThreadCycleKeys } from "@/components/thread-cycle";
@@ -114,7 +116,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const dispatch = store.dispatch;
   const {
     config, bots, groups, notifications, forkPanel, hydrated, connected, cloudAdd,
-    activeView, selectedId, newChat, pluginsOpen, settingsOpen, notificationsOpen,
+    activeView, directoryChat, selectedId, newChat, pluginsOpen, settingsOpen, notificationsOpen,
     computerOpen, inspectorOpen, activityOpen, routinesFocus, instances,
     shortcutsOpen, webPanelId, appSettingsOpen, notice, skillsFocusBotId,
   } = useStoreSelector((s) => ({
@@ -127,6 +129,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     connected: s.connected,
     cloudAdd: s.cloudAdd,
     activeView: s.activeView,
+    directoryChat: s.directoryChat,
     skillsFocusBotId: s.skillsFocusBotId,
     selectedId: s.selectedId,
     newChat: s.newChat,
@@ -143,7 +146,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     appSettingsOpen: s.appSettingsOpen,
     notice: s.notice,
   }), sameFields);
-  useRecordViewHistory({ activeView, selectedId, bots, groups, webPanelId, newChat, forkPanel, config }, dispatch);
+  useRecordViewHistory({ activeView, directoryChat, selectedId, bots, groups, webPanelId, newChat, forkPanel, config }, dispatch);
   useTeamChats(config);
   const needsYou = needsYouVersion(bots, groups, notifications);
   useTeamPeopleLoader(config, needsYou);
@@ -337,6 +340,10 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       if ((e.key.toLowerCase() === "n" || newThreadKey) && !e.altKey) {
         e.preventDefault();
         if (e.shiftKey || newThreadKey) {
+          if (activeView === "directory-chat" && directoryChat) {
+            if (!e.repeat) dispatch({ type: "showDirectoryChat", target: directoryChat.target, threadId: randomUuid() });
+            return;
+          }
           const selected = bots.find((candidate) => candidate.id === selectedId && !candidate.hidden);
           if (!e.repeat && selected && selected.yourAccess !== "view") dispatch({ type: "newTask", botId: selected.id });
         } else {
@@ -358,7 +365,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [bots, selectedId, activeView, shortcutsOpen, chatBot, showThreads, dispatch]);
+  }, [bots, selectedId, activeView, directoryChat, shortcutsOpen, chatBot, showThreads, dispatch]);
 
   useThreadCycleKeys();
   usePanelKeys({ notifications: notificationTray, uncover: drawerOpen ? closeDrawer : hideDrawer });
@@ -518,7 +525,9 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       {framed && strips}
       <div className={framed ? "relative flex min-h-0 flex-1 overflow-x-clip" : "contents"}>
       {team && <DirectMessages teamId={team.id} active={activeView === "direct"} />}
-      {activeView === "team-bots" && team ? <TeamBotDirectory /> : activeView === "direct" && team ? null : activeView === "team-map" ? (
+      {activeView === "directory-chat" && directoryChat ? (
+        <DirectoryChat {...directoryChat} key={directoryChat.threadId} />
+      ) : activeView === "team-bots" && team ? <TeamBotDirectory /> : activeView === "direct" && team ? null : activeView === "team-map" ? (
         <TeamMapPage />
       ) : activeView === "files" ? (
         <FilesView />
@@ -664,7 +673,7 @@ function Application() {
         <AppLoadSignal />
         <ServerPrivacy />
         <ThreadRefsProvider>
-          <PageViewerContext value={viewer}><Shell viewer={viewer} /></PageViewerContext>
+          <PageViewerContext value={viewer}><SavedAgentsProvider><Shell viewer={viewer} /></SavedAgentsProvider></PageViewerContext>
         </ThreadRefsProvider>
         <LazyWelcomeGate viewer={viewer} />
         <LazyMausBotWelcome viewer={viewer} />

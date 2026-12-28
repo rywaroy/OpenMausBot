@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { canonicalTarget, directoryEntry, type CollaborationEvent, type DirectoryEntry, type DirectoryQuery } from "../shared/company-directory.ts";
+import { directoryChats } from "./directory-chats.ts";
 import { searchLocal } from "./company-directory.ts";
 import { dimension, embed, embeddingVersion } from "./directory-embedding.ts";
 
@@ -142,7 +143,7 @@ export function localIndex(dir: string | undefined, link: { origin: string; cook
     },
     get ready() { return !!version; },
     get semantic() { return model !== "lexical" && model === embeddingVersion; },
-    rows, saved,
+    rows, saved, chats: directoryChats(db),
     record(trace: CollaborationEvent[], taskId?: string) {
       db.prepare("INSERT INTO activity(task,time,events) VALUES (?,?,?)").run(taskId ?? null, Date.now(), JSON.stringify(trace));
       db.exec("DELETE FROM activity WHERE id <= (SELECT MAX(id)-100 FROM activity)");

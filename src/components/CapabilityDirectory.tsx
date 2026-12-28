@@ -5,23 +5,47 @@ import { isPublished, type CollaborationEvent, type DirectoryEntry, type Directo
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { t } from "@/lib/i18n";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+import { startComposerDraft } from "@/lib/drafts";
+import { useShowThreads } from "@/lib/thread-preferences";
+import { newChatThreadId } from "@/state/new-chat";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { openBot, type Bot as LocalBot } from "@/state/store";
+import { SavedAgentRows, useSavedAgents } from "./DirectoryChat";
 import { api } from "@/state/api";
 
 const tabs = ["all", "favorites", "company", "person", "agent", "capability", "activity"] as const;
 const icons = { person: UserRound, company: Building2, agent: Bot };
 const pageSize = 20;
-type Props = { botId: string; start: (prompt: string) => void };
+type Props = { botId: string; onOpened?: () => void; start: (prompt: string) => void };
 
-export function CapabilityDirectory({ compact, ...props }: Props & { compact: boolean }) {
+export function CapabilityDirectory({ personal, compact, query, noMatch, onOpened }: {
+  personal: LocalBot; compact: boolean; query: string; noMatch: boolean; onOpened?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const owner = useOwnerOrAdmin();
+  const { agents } = useSavedAgents();
+  const rows = agents.filter(agent => !query || [agent.name, agent.workspace, agent.description].join(" ").toLowerCase().includes(query));
+  const starter = useRef("");
+  const dispatch = useStoreDispatch();
+  const fresh = useStoreSelector(s => s.newChat?.botId === personal.id);
+  const showThreads = useShowThreads();
+  const start = (prompt: string) => {
+    if (!fresh) openBot(dispatch, personal, showThreads);
+    const threadId = fresh ? newChatThreadId(personal.id) : personal.threadId;
+    startComposerDraft(`bot:${personal.id}:${threadId}`, prompt, [starter.current]);
+    starter.current = prompt;
+    onOpened?.();
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('main [data-tour="composer"] textarea')?.focus());
+  };
+  if (noMatch && !rows.length) return <div className="px-3 py-6 text-center text-[13px] text-ink-secondary">{t("sidebar.noMatch", { query })}</div>;
   if (!owner) return null;
   return <>
-    <button onClick={() => setOpen(true)} title={t("discover.title")} aria-label={t("discover.title")} aria-haspopup="dialog"
+    {!query && <button onClick={() => setOpen(true)} title={t("discover.title")} aria-label={t("discover.title")} aria-haspopup="dialog"
       className={compact ? "ui-icon-button mx-auto" : "mx-2 flex w-[calc(100%-1rem)] items-center gap-2 rounded-lg px-3 py-2 text-sm text-ink-secondary hover:bg-control hover:text-ink"}>
       <Compass size={17} />{!compact && t("discover.title")}
-    </button>
-    {open && <DirectoryDialog {...props} close={() => setOpen(false)} />}
+    </button>}
+    {open && <DirectoryDialog botId={personal.id} start={start} onOpened={onOpened} close={() => setOpen(false)} />}
+    {rows.length > 0 && <SavedAgentRows agents={rows} compact={compact} onOpened={onOpened} />}
   </>;
 }
 
@@ -35,7 +59,8 @@ export function Collaborators({ botId }: { botId: string }) {
   </>;
 }
 
-function DirectoryDialog({ botId, start, close }: Partial<Props> & { botId: string; close: () => void }) {
+function DirectoryDialog({ botId, start, close, onOpened }: Partial<Props> & { botId: string; close: () => void }) {
+  const saved = useSavedAgents();
   const searchLabel = t(start ? "discover.search" : "discover.collaboratorSearch");
   const title = t(start ? "discover.title" : "discover.collaborators");
   const dialog = useRef<HTMLDivElement>(null);
@@ -56,6 +81,7 @@ function DirectoryDialog({ botId, start, close }: Partial<Props> & { botId: stri
     setPinning(true);
     try {
       await api(path, { method: "PUT", body: JSON.stringify({ target: entry.target, saved: !entry.saved }) });
+      if (start) await saved.refresh();
       setOffset(0);
       setRetry(n => n + 1);
     } catch {
@@ -93,6 +119,11 @@ function DirectoryDialog({ botId, start, close }: Partial<Props> & { botId: stri
       return;
     }
     close();
+    if (entry.saved && entry.target) {
+      saved.open(entry.target);
+      onOpened?.();
+      return;
+    }
     const name = kind === "capability" && !owner ? entry.name + " · " + entry.capabilities[0] : entry.name;
     start(!isPublished(entry) && entry.owner ? t("discover.ask", { name: entry.owner.name, email: entry.owner.email, agent: name }) : t("plans.useService", { name }));
   };
@@ -153,7 +184,7 @@ function DirectoryDialog({ botId, start, close }: Partial<Props> & { botId: stri
         })}
       </div>
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-hairline px-5 py-3 text-xs text-ink-secondary">
-        <span>{t(!start ? "discover.collaboratorHelp" : kind === "favorites" ? "discover.savedHelp" : page?.semantic ? "discover.local" : "discover.hint")}</span>
+        <span>{t(!start ? "discover.collaboratorHelp" : kind === "favorites" ? "discover.savedHelp" : "discover.directHelp")}</span>
         {page && page.total > pageSize && <div className="flex shrink-0 items-center gap-2">
           <button disabled={!offset} className="ui-button ui-button-sm" onClick={() => setOffset(offset - pageSize)}>{t("discover.prev")}</button>
           {1 + offset / pageSize} / {Math.ceil(page.total / pageSize)}

@@ -3,7 +3,7 @@ import { callingAgent, type CallIdentity } from "../call-identity.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { canonicalTarget, directoryQuery, member, publishedTarget, type AgentReply, type CollaborationEvent, type DirectoryEntry } from "../../shared/company-directory.ts";
+import { canonicalTarget, chatContext, directoryQuery, member, publishedTarget, type AgentReply, type CollaborationEvent, type DirectoryEntry } from "../../shared/company-directory.ts";
 import { publishedAlias } from "../directory-turn.ts";
 import { searchDirectory } from "../company-directory.ts";
 import { directoryLink, type WorkspaceLink } from "../workspace-link.ts";
@@ -12,7 +12,7 @@ import { workerAction, workspaceRelay } from "../workspace-relay.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 import { ServiceError, type Assistance, type workspaceAgents } from "./workspace-agents.ts";
 
-const query = z.object({ caller: callingAgent.optional(), taskId: z.string().min(1).max(180).optional(), botId: z.string(), message: z.string().trim().min(1).max(20000) }).strict();
+const query = z.object({ history: chatContext.optional(), caller: callingAgent.optional(), taskId: z.string().min(1).max(180).optional(), botId: z.string(), message: z.string().trim().min(1).max(20000) }).strict();
 const maxDepth = 5;
 const maxRequests = 10;
 type Provider = ReturnType<ReturnType<typeof workspaceAgents>["catalog"]>[number] & {
@@ -104,7 +104,7 @@ export function agentDirectory(deps: {
       const job = {
         identity,
         botId: agent.botId, revision: agent.revision, email: email ?? localOwner?.email ?? "owner@localhost.local",
-        message, direct: depth === 1, canAsk: depth < maxDepth && task.requests.size < maxRequests,
+        message, history: depth === 1 ? input.history : undefined, direct: depth === 1, canAsk: depth < maxDepth && task.requests.size < maxRequests,
       };
       const candidates = (saved: Set<string>) => entries.filter(e => saved.has(e.target!));
       const help: Omit<Assistance, "known"> = {

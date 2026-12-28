@@ -16,6 +16,10 @@ export function personalRoutes(dataDir: string, company: WorkspaceLink | undefin
       const existing: { from: string; to: string; booked?: Appointment }[] = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
       return json(res, 200, { items: existing.filter(x => x.from === email || x.to === email).map(x => ({ booked: x.booked })) });
     }
+    if (path === "/api/directory/chats" && (method === "GET" || method === "POST")) {
+      if (!company || !auth.scopes.includes("admin")) return json(res, 403, { error: "Owner only." });
+      return company.chats(ctx, company);
+    }
     if (path === "/api/directory/activity" && method === "GET") {
       if (!company || !auth.scopes.includes("admin")) return json(res, 403, { error: "Owner only." });
       return json(res, 200, company.history());

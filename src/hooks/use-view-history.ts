@@ -59,6 +59,9 @@ export function openPlace(state: PlaceOwners, dispatch: Dispatch, place: ViewPla
       else dispatch({ type: "select", id: bot.id });
       return;
     }
+    case "directory-chat":
+      dispatch({ type: "showDirectoryChat", target: place.target, threadId: place.threadId });
+      return;
     case "web-panel":
       if (place.id) dispatch({ type: "showWebPanel", id: place.id });
       return;
