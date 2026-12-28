@@ -1300,7 +1300,6 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
               <BotListItem {...botRow(unsectionedChief)} />
             </div>
           ))}
-          <WorkspaceSwitcher compact={density === "icons"} />
           {personal && <CapabilityDirectory key={personal.id} personal={personal} compact={density === "icons"} onOpened={phone ? onClose : undefined}
             query={q} noMatch={!matchingBots.length && !visibleGroups.length && !placed.length && !!q && q.length < MIN_QUERY} />}
           {advanced && !q && density !== "icons" && <SidebarRecentConversations bots={sideLists.bots} groups={sideLists.groups} routineRuns={state.routineRuns} viewerEmail={viewerEmail} welcoming={welcoming} selectedId={state.activeView === "chat" && state.newChat?.botId !== state.selectedId ? state.selectedId : null} onOpen={(target) => { if (openThread(dispatch, target, state, showThreads, phone ? "reveal" : "preserve") && phone) onClose(); }} />}{placeList && <PlaceListTop list={placeList} simple={simple} dispatch={dispatch} />}
@@ -1409,6 +1408,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
       </p>
 
       <GlassBar edge="bottom">
+      <WorkspaceSwitcher compact={density === "icons"} />
       <LiveCallPill
         currentBotId={state.activeView === "chat" ? state.selectedId : null}
         onOpen={(botId, threadId) => openThread(dispatch, { botId, threadId }, state, showThreads)}

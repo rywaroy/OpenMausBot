@@ -10,10 +10,9 @@ type Account = { local?: boolean; directory?: string; managed?: string; mode?: s
 const field = "w-full min-w-0 rounded-lg border border-hairline bg-panel px-3 py-2 text-sm text-ink";
 const errors = ["wrongPassword", "invalid", "member", "bound", "code", "wait", "busy"] as const;
 
-export function WorkspaceAccountSettings() {
+export function WorkspaceAccountSettings({ inDialog = false }: { inDialog?: boolean } = {}) {
   const workspaceExit = useWorkspaceExit();
   const [account, setAccount] = useState<Account>();
-  const [places, setPlaces] = useState<{ name: string; email: string; url: string }[]>([]);
   const [origin, setOrigin] = useState("");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -40,27 +39,6 @@ export function WorkspaceAccountSettings() {
     return () => { controller.abort(); clearInterval(timer); };
   }, [account?.connected, busy]);
 
-  useEffect(() => {
-    if (!account?.local || !account.connected || !account.online) return;
-    const controller = new AbortController();
-    void api<{ entries: typeof places }>("/api/workspace/places", { signal: controller.signal })
-      .then(result => setPlaces(result.entries)).catch(() => {
-        if (!controller.signal.aborted) setError(t("enterprise.server"));
-      });
-    return () => controller.abort();
-  }, [account?.local, account?.connected, account?.online, account?.email]);
-
-  async function enter(target: string) {
-    setBusy(true);
-    try {
-      await api("/api/workspace/places", { method: "POST", body: JSON.stringify({ target }) });
-      reloadWorkspace();
-    } catch {
-      setError(t("enterprise.loginFailed"));
-      setBusy(false);
-    }
-  }
-
   async function submit(action: "start" | "verify" | "logout" | "password", credentials?: FormData) {
     setError("");
     setBusy(true);
@@ -84,7 +62,7 @@ export function WorkspaceAccountSettings() {
   }
 
   if (!account && !error) return null;
-  return <SettingsGroup label={t("enterprise.title")} block="enterprise">
+  return <SettingsGroup label={inDialog ? undefined : t("enterprise.title")} block="enterprise">
     <div className="space-y-3 rounded-xl border border-hairline bg-card p-4 text-sm text-ink">
       {account?.managed ? <>
         <p className="font-medium">{account.managed} · {workspaceModeLabel(account.mode)}</p>
@@ -101,15 +79,6 @@ export function WorkspaceAccountSettings() {
           </div>
           <span role="status">{t(account.online ? "enterprise.online" : "enterprise.reconnecting")}</span>
         </div>
-        {account.local && places.length > 0 && <div className="space-y-2 border-t border-hairline pt-3">
-          <p className="font-medium">{t("enterprise.remoteList")}</p>
-          <p className="text-xs text-ink-secondary">{t("enterprise.remoteHelp")}</p>
-          {places.map(place => <button type="button" key={place.email} disabled={busy || !account.online} onClick={() => void enter(place.email)}
-            className="flex w-full items-center justify-between gap-2 rounded-lg bg-panel p-3 text-left hover:bg-control">
-            <span className="min-w-0 break-words"><strong>{place.name}</strong><span className="block text-xs text-ink-secondary">{place.email} · {new URL(place.url).host}</span></span>
-            <span className="shrink-0 text-sm font-medium">{t("enterprise.manage")}</span>
-          </button>)}
-        </div>}
         <button type="button" className="ui-button" disabled={busy} onClick={() => void submit("logout")}>{t("enterprise.logout")}</button>
       </> : account?.local && account.directory ? <form onSubmit={event => {
         event.preventDefault();

@@ -10,23 +10,15 @@ const field = "w-full rounded-lg border border-hairline bg-panel px-3 py-2 text-
 type Edit = { kind: "member"; value?: EnterpriseMember } | { kind: "workspace"; value?: EnterpriseWorkspace };
 type Prompt = { text: string; label: string; body: Record<string, unknown> };
 
-export function EnterpriseAdmin({ compact, row }: { compact: boolean; row: string }) {
-  const [allowed, setAllowed] = useState(false);
+export function EnterpriseAdmin({ compact, row, onClose }: { compact: boolean; row: string; onClose: () => void }) {
   const [open, setOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    void api<{ admin?: boolean }>("/api/workspace/places", { signal: controller.signal })
-      .then(data => setAllowed(!!data.admin)).catch(() => setAllowed(false));
-    return () => controller.abort();
-  }, []);
-  if (!allowed) return null;
   return <>
-    <button type="button" className={row} aria-label={t("enterpriseAdmin.title")} title={t("enterpriseAdmin.title")}
+    <button type="button" className={row} aria-haspopup="dialog" aria-label={t("enterpriseAdmin.title")} title={t("enterpriseAdmin.title")}
       onClick={() => { setOpen(true); dialog.current!.showModal(); }}>
       <Building2 size={17} />{!compact && t("enterpriseAdmin.title")}
     </button>
-    <dialog ref={dialog} aria-label={t("enterpriseAdmin.title")} onClose={() => setOpen(false)}
+    <dialog ref={dialog} aria-label={t("enterpriseAdmin.title")} onClose={() => { setOpen(false); onClose(); }}
       className="m-auto w-[min(760px,95vw)] rounded-2xl border border-hairline bg-panel text-ink shadow-2xl backdrop:bg-black/40">
       {open && <AdminPanel close={() => dialog.current?.close()} />}
     </dialog>
