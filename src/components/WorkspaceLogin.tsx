@@ -1,3 +1,4 @@
+import { reloadWorkspace } from "@/lib/session";
 import { useState } from "react";
 import { ArrowRight, Eye, EyeOff } from "lucide-react";
 import { productName } from "@/lib/brand";
@@ -23,8 +24,7 @@ export function WorkspaceLogin() {
             body: JSON.stringify({ username: data.get("username"), password: data.get("password") }),
           });
           if (response.ok) {
-            const { port } = await response.json();
-            location.replace("http://127.0.0.1:" + port + "/");
+            reloadWorkspace();
             return;
           }
           setError(t(response.status === 429 ? "enterprise.wait" : response.status === 401 || response.status === 400

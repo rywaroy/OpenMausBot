@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  previewBrowserSignIn, readSessionState, rememberTeamSignIn, takeBrowserSignInFromLocation, takePairingCodeFromLocation, takeInvitedEmailFromLocation,
+  watchWorkspace, previewBrowserSignIn, readSessionState, rememberTeamSignIn, takeBrowserSignInFromLocation, takePairingCodeFromLocation, takeInvitedEmailFromLocation,
 } from "./lib/session";
 import { bootstrapBrand, productName } from "./lib/brand";
 import { t } from "./lib/i18n";
@@ -72,6 +72,7 @@ async function chooseRoot(): Promise<React.ReactNode> {
   const session = await readSessionState();
   if (session.kind === "unauthenticated") {
     if (session.workspaceLogin) {
+      watchWorkspace();
       const { WorkspaceLogin } = await import("./components/WorkspaceLogin");
       return <WorkspaceLogin />;
     }
@@ -91,6 +92,7 @@ async function chooseRoot(): Promise<React.ReactNode> {
     return framed(home ? <SignedOutAtHome bridge={home} fallback={pair} /> : pair);
   }
   forgetEndedSession();
+  if (session.kind === "session" && session.workspaceUsername) watchWorkspace(session.workspaceId);
   if (session.kind === "session") rememberTeamSignIn(session.teamSignIn);
   if (session.kind === "loopback" && session.trust === "service") {
     signInGateShown("service_trust");

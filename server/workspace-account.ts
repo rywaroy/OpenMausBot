@@ -28,13 +28,13 @@ export function workspaceAccount(dir: string, current: () => WorkspaceLink | und
   if (managed && ((initial && !bound) || (bound && (bound.origin !== managed.origin || bound.email !== managed.profile.email)))) {
     throw Error("Login configuration does not match the workspace binding.");
   }
-  async function joinDirectory(response: Response, origin: string, email: string) {
-    const config = { origin, email, people: true, cookie: response.headers.getSetCookie()[0]?.split(";")[0] };
+  async function joinDirectory(cookie: string, origin: string, email: string) {
+    const config = { origin, email, people: true, cookie };
     const next = connectWorkspace(config, dir);
     try {
       if ((await next.members()).self !== email) throw Error("Invalid workspace member");
       await next.sync();
-      save(binding, { origin, email });
+      if (!managed) save(binding, { origin, email });
       bound = { origin, email };
       save(file, config);
       next.expired = disconnect;
@@ -85,7 +85,7 @@ export function workspaceAccount(dir: string, current: () => WorkspaceLink | und
       if (input.action === "start") return json(res, 200, { sent: true });
       const result = z.object({ companyLink: z.literal(true), session: z.object({ email: z.literal(email) }) }).safeParse(await response.json());
       if (!result.success) return json(res, 502, { error: "server" });
-      await joinDirectory(response, origin, email);
+      await joinDirectory(response.headers.getSetCookie()[0]!.split(";")[0]!, origin, email);
       return json(res, 200, status());
     } catch (error) {
       console.warn("Workspace sign-in failed", error instanceof Error ? error.name : "unknown");

@@ -1,3 +1,4 @@
+import { workspaceStorageKey } from "./workspace-storage.js";
 import { useCallback, useEffect, useState, useSyncExternalStore, type SetStateAction } from "react";
 import type { PointedItem } from "../../shared/file-comment.js";
 import type { FollowUp } from "../../shared/follow-up.js";
@@ -77,7 +78,7 @@ function memoryFor<T>(
 
 function read(store: Store, key: string): Values {
   try {
-    const raw = store?.getItem(key);
+    const raw = store?.getItem(workspaceStorageKey(key));
     const parsed = raw ? JSON.parse(raw) : null;
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Values) : {};
   } catch {
@@ -131,7 +132,7 @@ export function saveDrafts(): void {
       else delete drafts[id];
     }
     try {
-      store.setItem(KEY, JSON.stringify(drafts));
+      store.setItem(workspaceStorageKey(KEY), JSON.stringify(drafts));
       unsavedDrafts.delete(store);
     } catch {
     }
@@ -152,7 +153,7 @@ export function setDraftChannelMode(store: Store, id: string, mode: ChannelMode)
   if (mode === "goal") modes[id] = mode;
   else delete modes[id];
   try {
-    store?.setItem(CHANNEL_MODES_KEY, JSON.stringify(modes));
+    store?.setItem(workspaceStorageKey(CHANNEL_MODES_KEY), JSON.stringify(modes));
   } catch {
   }
 }
@@ -185,7 +186,7 @@ export function setDraftAttachments(store: Store, id: string, attachments: Attac
   if (durable.length) drafts[id] = durable;
   else delete drafts[id];
   try {
-    store?.setItem(ATTACHMENTS_KEY, JSON.stringify(drafts));
+    store?.setItem(workspaceStorageKey(ATTACHMENTS_KEY), JSON.stringify(drafts));
   } catch {
   }
 }
@@ -317,7 +318,7 @@ function setStoredSendId(store: Store, draftId: string, send: RestoredSend): voi
   const ids = read(store, SEND_IDS_KEY);
   ids[draftId] = send;
   try {
-    store?.setItem(SEND_IDS_KEY, JSON.stringify(ids));
+    store?.setItem(workspaceStorageKey(SEND_IDS_KEY), JSON.stringify(ids));
   } catch {
   }
 }
@@ -327,7 +328,7 @@ function forgetStoredSendIds(store: Store): void {
   const stored = [...clearedSendIds].filter((draftId) => draftId in ids);
   for (const draftId of stored) delete ids[draftId];
   try {
-    if (stored.length) store?.setItem(SEND_IDS_KEY, JSON.stringify(ids));
+    if (stored.length) store?.setItem(workspaceStorageKey(SEND_IDS_KEY), JSON.stringify(ids));
     clearedSendIds.clear();
   } catch {
   }
@@ -344,7 +345,7 @@ export function storeDraftPart(key: string, id: string, value: unknown): void {
   if (value === undefined) delete values[id];
   else values[id] = value;
   try {
-    store?.setItem(key, JSON.stringify(values));
+    store?.setItem(workspaceStorageKey(key), JSON.stringify(values));
   } catch {
   }
 }

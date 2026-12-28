@@ -775,7 +775,8 @@ const HOSTED_FULL_ACCESS_REFUSAL = "On a shared company workspace Full access co
 if (HOSTED_WORKSPACE) setDefaultApprovalMode("ask");
 // On a shared workspace loopback is a service, not the owner: every bot's shell is a loopback caller too.
 const LOOPBACK = resolveLoopbackTrust({ desktopManaged: DESKTOP_MANAGED, hostedWorkspace: HOSTED_WORKSPACE, cloudHome: Boolean(CLOUD_HOME), fromSource: import.meta.url.endsWith(".ts") });
-if (process.env.OMB_WORKSPACE_LOGIN) LOOPBACK.localBrowsers = false;
+if (process.env.OMB_WORKSPACE_LOGIN) throw Error("Start server/workspace-client.ts with OMB_DIRECTORY_ORIGIN and OMB_WORKSPACES_DIR.");
+if (process.env.OMB_WORKSPACE_CLIENT) LOOPBACK.localBrowsers = false;
 // The Slack worker's opt-in relay token (its five mutation routes, service trust only): read once, then kept from engines' environment.
 const slackRelayToken = process.env.OMB_SLACK_RELAY_TOKEN?.trim() || undefined; delete process.env.OMB_SLACK_RELAY_TOKEN;
 // The CLI's per-launch secret comes on stdin, never an env var: every engine this server starts inherits its environment.
@@ -9386,8 +9387,8 @@ const capabilityHost = {
   },
 };
 const hostsDirectory = !DESKTOP_MANAGED && (cfg.signIn?.members?.length || existsSync(join(DATA_DIR, "company-services.json")) || existsSync(join(DATA_DIR, "workspace.json")));
-const managedLogin = process.env.OMB_WORKSPACE_LOGIN
-  ? workspaceLogin(process.env.OMB_WORKSPACE_LOGIN, PORT, sessions, SESSION_COOKIE) : undefined;
+const managedLogin = process.env.OMB_WORKSPACE_CLIENT
+  ? workspaceLogin(DATA_DIR, sessions, SESSION_COOKIE) : undefined;
 let personalAccount: ReturnType<typeof workspaceAccount> | undefined;
 let peerAssistant: ReturnType<typeof createPeerAssistant> | undefined;
 if (peerExchange) {
@@ -12669,9 +12670,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         ...phoneRelay?.pairedOver(req),
       } satisfies PairResponse);
     }
-    if (managedLogin && method === "POST" && path === "/api/workspace/login") {
-      return managedLogin.login(req, res, !!remoteDirectory, personalAccount!.joinDirectory);
-    }
     const gate = resolveRequestAuth(req, {
       sessions,
       cookieName: SESSION_COOKIE,
@@ -14501,6 +14499,7 @@ if (CLOUD_HOME) registerCloudPower(cloudPower = createCloudPower({ dataDir: DATA
 
 botLink.start(); let pausedSent = starterAwake.paused().join(); store.onChange((change) => { if (change.type === "bot.deleted") botHolds.forget("bot", change.botId); if (change.type !== "bot" && change.type !== "bot.deleted") return; const paused = starterAwake.paused().join(); if (paused !== pausedSent) { pausedSent = paused; broadcast({ kind: "config", ...configStatus() }); } });
 server.listen(PORT, listenHost(server), async () => {
+  managedLogin?.listen(() => remoteDirectory, personalAccount!.joinDirectory);
   utilityParentPort?.seal(); companyRuntimeReady(); cloudHealth?.speed.ready(); signInTrace?.recover(); void tailnetShare.start(process.env); void lanShare.start();
   console.log(`openmausbot server on http://127.0.0.1:${PORT}`); publishListenUrl(server, DATA_DIR); launchListening(); startThreadRows(); // thread rows (registry-dual.ts): after listening, never on the way to it
   personWaits.boot(); handoffRequests.boot(); browserSweep.start(); startCloudTeamPolicy({ cloudHome: CLOUD_HOME, dataDir: DATA_DIR, managed: managedPolicy, sessions }); if (CLOUD_TEAM) { let rosterModels: { engine: string; id: string; label: string }[] = []; const readModels = () => void registry.describe({ known: true }).then((all) => { rosterModels = selectableInstances<SelectableInstance>(all).filter((one) => one.enabled !== false).flatMap((one) => one.models.options.filter((option) => !option.custom).map((option) => ({ engine: one.driverKind, id: option.id, label: option.label || option.id }))); }, () => {}); readModels(); setTeamModels(() => { readModels(); return rosterModels; }); } startCloudTeamRoster({ cloudHome: CLOUD_HOME, sessions }); moveFreeze.hold(() => appTriggers.start(), () => void appTriggers.stop()); startCloudHomeConnectedApps({ cloudHome: CLOUD_HOME !== null, dataDir: DATA_DIR, cloudGrant: CLOUD_ENV.OMB_CLOUD_CONNECTED_APPS_GRANT, ownKey: () => composio.connectionMode(cfg) === "self-hosted", apply: (access) => { composio.setManagedBrokerAccess(access); broadcast({ kind: "config", ...configStatus() }); } });

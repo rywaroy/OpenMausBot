@@ -1,3 +1,4 @@
+import { setWorkspaceStorage } from "./workspace-storage";
 import { productName } from "./brand";
 import { randomUuid } from "./random-uuid";
 import { t } from "./i18n";
@@ -19,7 +20,7 @@ export interface TeamSession { id: string; name: string; role: string }
 
 export type SessionState =
   | { kind: "loopback"; trust?: "service"; speaker?: string }
-  | { kind: "session"; id: string; label: string; workspaceUsername?: string; email?: string; scopes: string[]; expiresAt: number; cloudGuest?: true; openedThreads?: string[]; reactor?: string; speaker?: string; team?: TeamSession; teamSignIn?: string }
+  | { kind: "session"; id: string; label: string; workspaceUsername?: string; workspaceId?: string; email?: string; scopes: string[]; expiresAt: number; cloudGuest?: true; openedThreads?: string[]; reactor?: string; speaker?: string; team?: TeamSession; teamSignIn?: string }
   | { kind: "unauthenticated"; error: string; workspaceLogin?: true; errorKey?: string }
   | { kind: "unreachable"; error: string };
 
@@ -65,7 +66,7 @@ export async function readSessionState(fetchImpl: typeof serverFetch = serverFet
     return {
       kind: "session",
       id: record.id,
-      ...(typeof record.workspaceUsername === "string" && { workspaceUsername: record.workspaceUsername }),
+      ...(typeof record.workspaceUsername === "string" && { workspaceUsername: record.workspaceUsername, workspaceId: typeof record.environmentId === "string" ? record.environmentId : undefined }),
       label: typeof record.label === "string" ? record.label : "",
       ...(typeof record.email === "string" ? { email: record.email } : {}),
       scopes: Array.isArray(record.scopes) ? record.scopes.filter((s): s is string => typeof s === "string") : [],
@@ -249,4 +250,20 @@ export function reasonWorthShowing(reason: string | undefined, errorKey?: string
   if (errorKey && QUIET_PAIR_AUTH_ERRORS.has(errorKey)) return null;
   if (/through a proxy|loopback host required|cross-origin request|passata da un proxy|host loopback|richiesta cross-origin|^40[13]$/i.test(reason)) return null;
   return reason;
+}
+
+let tabs: BroadcastChannel | undefined;
+
+export function watchWorkspace(id?: string) {
+  setWorkspaceStorage(id);
+  tabs = new BroadcastChannel("omb-workspace-session");
+  tabs.onmessage = () => location.replace("/");
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) location.replace("/");
+  });
+}
+
+export function reloadWorkspace() {
+  tabs?.postMessage("changed");
+  location.replace("/");
 }

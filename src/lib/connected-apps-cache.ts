@@ -1,3 +1,4 @@
+import { workspaceStorageKey } from "./workspace-storage";
 // Nothing secret goes in, and it is for the person's view only: a bot's tool call always uses live state.
 import type { ConnectorStatus } from "@/lib/connector-status";
 
@@ -53,7 +54,7 @@ function parseConnectorStatus(value: unknown): ConnectorStatus | null {
 
 export function readCachedInventory(explicit?: Storage): CachedInventory | null {
   try {
-    const raw = store(explicit)?.getItem(CONNECTED_APPS_CACHE_KEY);
+    const raw = store(explicit)?.getItem(workspaceStorageKey(CONNECTED_APPS_CACHE_KEY));
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (!isRecord(parsed) || !isRecord(parsed.services)) return null;
@@ -75,7 +76,7 @@ export function writeCachedInventory(
   explicit?: Storage,
 ): void {
   try {
-    store(explicit)?.setItem(CONNECTED_APPS_CACHE_KEY, JSON.stringify({ at: now, services }));
+    store(explicit)?.setItem(workspaceStorageKey(CONNECTED_APPS_CACHE_KEY), JSON.stringify({ at: now, services }));
   } catch {
   }
 }

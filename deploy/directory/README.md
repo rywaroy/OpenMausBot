@@ -44,26 +44,31 @@ docker compose logs --tail=30 directory
 
 ## 个人电脑使用账号密码
 
-为本机个人工作区准备以下格式的配置，例如 `$HOME/omb-login.json`。普通个人电脑写一条记录。同机模拟多个工作区时，所有客户端共用这份配置，每条记录指向一个独立的本机工作区进程。只列入本机可信的 OpenMausBot 端口。每个工作区要有单独的数据目录，保留原来的 `OMB_DATA_DIR` 即可沿用已有 Agent 和对话。已有绑定的工作区需要匹配原目录地址和邮箱。
+每台电脑只需启动一个客户端。管理员先在企业目录中创建成员并设置密码。个人电脑在仓库根目录安装依赖并构建前端，然后启动客户端。
 
-```json
-{
-  "origin": "https://agents.example.com",
-  "workspaces": [
-    { "username": "ada", "email": "ada@example.com", "port": 28610 },
-    { "username": "lin", "email": "lin@example.com", "port": 28620 }
-  ]
-}
+```sh
+pnpm install --frozen-lockfile
+pnpm exec vite build
+export OMB_DIRECTORY_ORIGIN=https://agents.example.com
+export OMB_WORKSPACES_DIR="$HOME/.openmausbot-workspaces"
+export OMB_PORT=28610
+node server/workspace-client.ts
 ```
 
-1. 在各个人工作区原启动命令的环境中设置 `OMB_WORKSPACE_LOGIN="$HOME/omb-login.json"` 和相应的 `OMB_PORT`。此模式用于本机浏览器，使用 `http://127.0.0.1:端口` 打开客户端。
-2. 在任一入口输入账号和密码。客户端按配置在本机转交登录请求，目录验证身份后自动打开该成员的工作区。首次登录会建立企业连接，后续复用已有连接。
-3. 左下角点击当前用户 → **切换账号**，输入另一组凭据。切换会注销当前页面对应的浏览器会话。工作区进程和已公开的 Agent 保持在线，可继续为其他成员提供服务。
-4. 前端窗口刷新后可继续使用有效会话。需要停止公开服务时，在 Agent 设置里撤回发布，或关闭该工作区进程。
+浏览器打开 [本机客户端](http://127.0.0.1:28610/)。同机测试时，把 `OMB_DIRECTORY_ORIGIN` 换成 Docker 目录的实际地址。前端默认读取仓库的 `dist`，也可用 `OMB_STATIC_DIR` 指定构建目录。
+
+1. 输入企业账号和密码。目录验证成功后，客户端按企业地址和成员邮箱确认本机工作区。首次登录自动创建独立目录、个人 Agent 和企业连接。再次登录恢复原工作区。改登录名并保留成员邮箱时仍使用原工作区。
+2. 新建工作区沿用应用的模型设置流程。部署方可通过 `OMB_WORKSPACE_CONFIG` 指定为新成员单独准备的模型配置 JSON 文件，仅在首次创建时复制。请只放允许所有新成员使用的配置，已有工作区沿用各自的配置。
+3. 左下角点击当前用户 → **切换账号**，输入另一组账号密码。浏览器地址保持不变。同一浏览器的其他标签页也会切换，旧会话立即失效。
+4. 切换后，已连接的工作区继续在后台提供已发布的能力。客户端自动分配内部进程的本机端口，重启时恢复连接。停止整个客户端可关闭这些进程。工作区、对话和工具配置保存在本机，换电脑登录会建立独立工作区。
+
+### 从多端口版本升级
+
+先停止旧客户端并备份工作区。将 `OMB_WORKSPACES_DIR` 指向旧工作区的共同父目录，各子目录保留原有的 `company-account.json`、`company-link.json`、Agent 配置和数据库。用上面的命令启动一次即可。旧的 `OMB_WORKSPACE_LOGIN` 账号端口表已停用。已有绑定按企业地址和邮箱匹配，未绑定的旧目录保留原样，避免按目录名猜测归属。同一个企业地址下的同一邮箱应只对应一份本机工作区。
 
 ## 个人电脑使用邮箱验证码
 
-此模式保留原来的邮箱绑定流程，启动客户端时省略 `OMB_WORKSPACE_LOGIN`。
+使用原有个人工作区的单独启动命令进入邮箱绑定流程。
 
 1. 打开个人工作区的 **左下角头像 → 设置 → 这个浏览器 → 企业协作**（桌面版选择“这个应用”），填入企业服务器地址和自己的企业邮箱。
 2. 点击 **发送验证码**，输入邮件中的 8 位数字，点击 **登录并加入企业**。当前工作区绑定该地址和邮箱。更换使用者时使用独立的本地工作区。
@@ -72,10 +77,10 @@ docker compose logs --tail=30 directory
 
 ## 本机验收
 
-用三个独立的数据目录模拟三台电脑，使用同一个目录地址。每台电脑配置自己的模型和工具。按顺序验证登录、发布、发现、调用、重连和退出。详见[本机 DSH 验收记录](../../docs/directory-docker-acceptance-zh.md)。
+账号密码模式使用一个本机入口，切换成员并验证发布、发现、调用和重启。此前的三客户端邮箱验证记录也已保留。详见[本机 DSH 验收记录](../../docs/directory-docker-acceptance-zh.md)。
 
 在仓库根目录可重复执行登录回归测试，测试使用独立临时数据和本机 SMTP 收件服务。
 
 ```sh
-node_modules/.bin/vitest run --maxWorkers=1 server/workspace-account.e2e.test.ts src/components/WorkspaceAccountSettings.dom.test.ts
+node_modules/.bin/vitest run --maxWorkers=1 server/workspace-login.e2e.test.ts server/workspace-account.e2e.test.ts src/components/WorkspaceAccountSettings.dom.test.ts
 ```

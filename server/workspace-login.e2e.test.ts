@@ -1,61 +1,78 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { verificationServerArgs, verificationServerEnvironment } from "../scripts/control-omb.ts";
+import { verificationServerEnvironment } from "../scripts/control-omb.ts";
 import { makePassword } from "./directory-password.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
-it("authenticates on either local port, binds the right owner, and revokes the signed-out browser", async ({ onTestFinished }) => {
+it("provisions a verified member once and switches back to an existing workspace on the same client", async ({ onTestFinished }) => {
   const root = mkdtempSync(join(tmpdir(), "omb-account-"));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
-  const base = await freePortBlock([0, 1, 2, 3, 4, 5]);
-  const url = (port: number) => "http://127.0.0.1:" + port;
-  const workspaces = [
-    { port: base + 2, username: "ada", email: "ada@example.test" },
-    { port: base + 4, username: "lin", email: "lin@example.test" },
-  ];
-  const path = join(root, "login.json");
-  writeFileSync(path, JSON.stringify({ origin: url(base), workspaces }));
+  const base = await freePortBlock([0, 1]);
+  const directory = "http://127.0.0.1:" + base;
+  const origin = "http://127.0.0.1:" + (base + 1);
+  const workspaces = join(root, "workspaces");
+  const legacy = join(workspaces, "legacy");
+  mkdirSync(legacy, { recursive: true });
+  writeFileSync(join(legacy, "company-account.json"), JSON.stringify({ origin: directory, email: "a@example.test" }));
   const members = [];
-  for (const { username, email } of workspaces) {
-    members.push({ name: username, email, login: await makePassword(username, "only-for-" + username) });
+  for (const [name, email] of [["ada", "a@example.test"], ["lin", "l@example.test"]]) {
+    members.push({ name, email, login: await makePassword(name, "only-for-" + name) });
   }
   writeFileSync(join(root, "company-people.json"), JSON.stringify(members));
-  for (const port of [base, base + 2, base + 4]) {
-    const dir = port === base ? root : join(root, String(port));
+  for (const port of [base, base + 1]) {
+    const dir = port === base ? root : join(root, "client");
     mkdirSync(join(dir, "tmp"), { recursive: true });
     const env = verificationServerEnvironment(process.env, dir, port);
-    if (port === base) env.OMB_PUBLIC_URL = url(base);
-    else env.OMB_WORKSPACE_LOGIN = path;
-    const service = spawn(process.execPath, port === base ? ["server/directory-server.ts"] : verificationServerArgs(env),
+    if (port === base) env.OMB_PUBLIC_URL = directory;
+    else Object.assign(env, { OMB_DIRECTORY_ORIGIN: directory, OMB_WORKSPACES_DIR: workspaces });
+    const service = spawn(process.execPath, [port === base ? "server/directory-server.ts" : "server/workspace-client.ts"],
       { env, stdio: ["ignore", "pipe", "inherit"] });
     onTestFinished(async () => {
       if (service.kill()) await once(service, "exit");
     });
     await new Promise<void>(ready => service.stdout.on("data", data => {
-      if (data.toString().includes(url(port))) ready();
+      if (data.toString().includes(port === base ? directory : origin)) ready();
     }));
   }
-  const post = (port: number, route: string, body: object, cookie = "") => fetch(url(port) + "/api/" + route, {
-    method: "POST", headers: { origin: url(port), "content-type": "application/json", cookie }, body: JSON.stringify(body),
+  const call = (path: string, cookie = "", body?: object) => fetch(origin + "/api/" + path, {
+    method: body ? "POST" : "GET", headers: { origin, "content-type": "application/json", cookie }, body: JSON.stringify(body),
   });
-  const me = (port: number, cookie = "") => fetch(url(port) + "/api/auth/session", { headers: { cookie } });
-  expect((await me(base + 2)).status).toBe(401);
-  expect((await post(base + 2, "workspace/login", { username: "lin", password: "bad" })).status).toBe(401);
-  for (const { port, username, email } of workspaces) {
-    const other = port === base + 2 ? base + 4 : base + 2;
-    const login = await post(other, "workspace/login", { username, password: "only-for-" + username });
-    expect(await login.json()).toEqual({ port });
-    const cookie = login.headers.getSetCookie()[0]!.split(";")[0]!;
-    expect((await me(other, cookie)).status).toBe(401);
-    expect(await (await me(port, cookie)).json()).toMatchObject({ workspaceUsername: username });
-    const account = await fetch(url(port) + "/api/workspace/account", { headers: { cookie } });
-    expect(await account.json()).toMatchObject({ connected: true, email });
-    expect((await post(port, "auth/logout", {}, cookie)).ok).toBe(true);
-    expect((await me(port, cookie)).status).toBe(401);
+  const login = async (username: string) => {
+    const response = await call("workspace/login", "", { username, password: "only-for-" + username });
+    expect(await response.json()).toEqual({ ok: true });
+    const cookie = response.headers.getSetCookie()[0]!.split(";")[0]!;
+    expect(await (await call("auth/session", cookie)).json()).toMatchObject({ workspaceUsername: username });
+    return cookie;
+  };
+  const logout = async (cookie: string) => {
+    expect((await call("auth/logout", cookie, {})).ok).toBe(true);
+    expect((await call("bots?messages=0", cookie)).status).toBe(401);
+  };
+  async function bot(cookie: string) {
+    const response = await call("bots?messages=0", cookie);
+    const { bots } = await response.json() as { bots: { id: string }[] };
+    return bots[0].id;
   }
-}, hostTimeout(40000));
+  expect((await call("auth/session")).status).toBe(401);
+  expect((await call("workspace/login", "", { username: "lin", password: "bad" })).status).toBe(401);
+  expect(readdirSync(workspaces)).toEqual(["legacy"]);
+  const ada = await login("ada");
+  const original = await bot(ada);
+  expect(JSON.parse(readFileSync(join(legacy, "bots.json"), "utf8"))[0].id).toBe(original);
+  await logout(ada);
+  const lin = await login("lin");
+  expect(await (await call("workspace/account", lin)).json()).toMatchObject({ connected: true, email: "l@example.test" });
+  const created = await bot(lin);
+  expect(created).not.toBe(original);
+  await logout(lin);
+  const back = await login("ada");
+  expect(await bot(back)).toBe(original);
+  await logout(back);
+  expect(await bot(await login("lin"))).toBe(created);
+  expect(readdirSync(workspaces)).toHaveLength(2);
+}, hostTimeout(60000));

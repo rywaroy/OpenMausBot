@@ -72,7 +72,7 @@ import { cloudPlanLabel } from "@/lib/cloud-plan";
 import { shortcutLabel } from "./ShortcutHint";
 import { useAnnouncements } from "./announcements/use-announcements";
 import { useOtherServerName } from "@/lib/other-server"; import { useFeature } from "@/lib/use-feature";
-import { isOwnerOrAdmin, profileForSession, readSessionState, type SessionState } from "@/lib/session";
+import { isOwnerOrAdmin, profileForSession, readSessionState, reloadWorkspace, type SessionState } from "@/lib/session";
 import {
   phonePairingSettingsAction,
   phonePairNowAction,
@@ -706,7 +706,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
       ? { key: "switch-place", label: t("sidebar.menu.switchPlace"), icon: <ArrowLeftRight size={16} />, chevron: true, onSelect: account.place.openMenu } : null,
     accounts: workspace ? [{
       key: "switch-workspace", label: t("enterprise.switch"), icon: <ArrowLeftRight size={16} />,
-      onSelect: () => void api("/api/auth/logout", { method: "POST" }).finally(() => location.replace("/")),
+      onSelect: () => void api("/api/auth/logout", { method: "POST" }).then(reloadWorkspace),
     }] : accountMenuItems(accounts),
     // Simple's own places to go, at every width: the phone's round avatar has them too.
     ...(account || (circle && !advancedMode) ? { simple: {
@@ -815,7 +815,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
       {signingOut && <SignOutConfirm browser={signingOut === "browser"} here={signingOut === "browser" ? place.name : t("rail.thisComputer")}
         cloud={signingOut === "desktop" && summary.plan ? t("cloudSetup.myCloud") : null} onClose={() => setSigningOut(null)}
         onConfirm={() => signingOut === "browser"
-          ? api("/api/auth/logout", { method: "POST" }).finally(() => location.reload())
+          ? api("/api/auth/logout", { method: "POST" }).finally(workspace ? reloadWorkspace : () => location.reload())
           : window.ogb?.cloudAccount?.signOut()} />}
       {accounts.sheet && <AccountsSheet adding={accounts.sheet.email} note={accounts.sheet.note} onClose={accounts.closeSheet} />}
     </>

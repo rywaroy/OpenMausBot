@@ -1,3 +1,4 @@
+import { reloadWorkspace } from "@/lib/session";
 import { useEffect, useState } from "react";
 import { t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
@@ -63,7 +64,7 @@ export function WorkspaceAccountSettings() {
       {account?.managed ? <>
         <p className="font-medium">{account.managed}</p>
         <p className="break-words text-ink-secondary">{account.email} · {t(account.online ? "enterprise.online" : "enterprise.reconnecting")}</p>
-        <button type="button" className="ui-button" onClick={() => void api("/api/auth/logout", { method: "POST" }).finally(() => location.replace("/"))}>
+        <button type="button" className="ui-button" onClick={() => void api("/api/auth/logout", { method: "POST" }).then(reloadWorkspace)}>
           {t("enterprise.switch")}
         </button>
       </> : account?.connected ? <>
